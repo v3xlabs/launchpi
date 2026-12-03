@@ -3,7 +3,7 @@ use std::{collections::HashMap, path::Path, str::FromStr};
 use anyhow::Result;
 use sqlx::{sqlite::SqliteConnectOptions, SqlitePool};
 
-use crate::surfaces::managed::{ManagedNetworkSurface, NetworkSurfaceStatus};
+use crate::surfaces::managed::{ManagedSurface, SurfaceStatus};
 
 pub struct RuntimeStatusStore {
     database: SqlitePool,
@@ -30,7 +30,7 @@ impl RuntimeStatusStore {
 
     /// Restores the connection status each device was last seen in, so a device that was
     /// unreachable before a restart still reads as unreachable until the first reconnect answers.
-    pub async fn apply(&self, devices: &mut [ManagedNetworkSurface]) -> Result<()> {
+    pub async fn apply(&self, devices: &mut [ManagedSurface]) -> Result<()> {
         let runtime: HashMap<_, _> = sqlx::query_as::<_, (String, String, Option<String>)>(
             "SELECT surface_id, status, last_error FROM surface_runtime",
         )
@@ -51,7 +51,7 @@ impl RuntimeStatusStore {
     pub async fn record(
         &self,
         surface_id: String,
-        status: NetworkSurfaceStatus,
+        status: SurfaceStatus,
         last_error: Option<String>,
     ) -> Result<()> {
         sqlx::query(
@@ -71,21 +71,21 @@ impl RuntimeStatusStore {
     }
 }
 
-fn status_name(status: &NetworkSurfaceStatus) -> &'static str {
+fn status_name(status: &SurfaceStatus) -> &'static str {
     match status {
-        NetworkSurfaceStatus::Connecting => "connecting",
-        NetworkSurfaceStatus::Connected => "connected",
-        NetworkSurfaceStatus::Unavailable => "unavailable",
-        NetworkSurfaceStatus::Disabled => "disabled",
+        SurfaceStatus::Connecting => "connecting",
+        SurfaceStatus::Connected => "connected",
+        SurfaceStatus::Unavailable => "unavailable",
+        SurfaceStatus::Disabled => "disabled",
     }
 }
 
-fn parse_status(status: &str) -> Result<NetworkSurfaceStatus> {
+fn parse_status(status: &str) -> Result<SurfaceStatus> {
     match status {
-        "connecting" => Ok(NetworkSurfaceStatus::Connecting),
-        "connected" => Ok(NetworkSurfaceStatus::Connected),
-        "unavailable" => Ok(NetworkSurfaceStatus::Unavailable),
-        "disabled" => Ok(NetworkSurfaceStatus::Disabled),
+        "connecting" => Ok(SurfaceStatus::Connecting),
+        "connected" => Ok(SurfaceStatus::Connected),
+        "unavailable" => Ok(SurfaceStatus::Unavailable),
+        "disabled" => Ok(SurfaceStatus::Disabled),
         _ => anyhow::bail!("unsupported runtime status {status}"),
     }
 }

@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use crate::{
     identifiers::{IntegrationId, SurfaceId},
-    surfaces::{logs::SurfaceLogEntry, managed::NetworkSurfaceStatus},
+    surfaces::{logs::SurfaceLogEntry, managed::SurfaceStatus},
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -36,7 +36,7 @@ pub enum ServerEvent {
     /// refetch the entire inventory on that cadence is what made the whole UI churn.
     DeviceStatus {
         surface_id: SurfaceId,
-        status: NetworkSurfaceStatus,
+        status: SurfaceStatus,
         last_error: Option<String>,
     },
     DisplayState {

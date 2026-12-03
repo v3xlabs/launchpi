@@ -7,11 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use cairo::{Context as CairoContext, Format as CairoFormat, ImageSurface};
-use jpeg_encoder::{ColorType, Encoder};
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
-use pango::{Alignment as PangoAlignment, EllipsizeMode, FontDescription, WrapMode};
-use pangocairo::functions::{create_layout, show_layout};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
@@ -22,22 +18,27 @@ use tracing::{debug, info, info_span, trace, warn, Instrument};
 
 use crate::{
     assets::AssetStore,
-    drivers::streamdeck::model::{
-        model_by_name, model_for_product_id, BrightnessProtocol, DialPlacement,
-        NETWORK_DOCK_PRODUCT_ID, STREAM_DECK_STUDIO, STREAM_DECK_STUDIO_PRODUCT_ID,
+    drivers::streamdeck::{
+        key_image::{render_key_image, rgb},
+        model::{
+            model_by_name, model_for_product_id, BrightnessProtocol, KeyImage, ELGATO_VENDOR_ID,
+            NETWORK_DOCK_PRODUCT_ID, STREAM_DECK_STUDIO, STREAM_DECK_STUDIO_PRODUCT_ID,
+            STREAM_DECK_XL, STUDIO_KEY_IMAGE,
+        },
+        queue::RenderQueue,
+        reports::{self, Input},
     },
-    identifiers::{AssetId, SurfaceId},
-    panels::rendered_state::{Anchor9, Edge, Fit, ResolvedLayer, RgbaColor},
+    identifiers::SurfaceId,
+    panels::rendered_state::RgbaColor,
     state::AppState,
     surfaces::{
         command::{KeyRendering, SurfaceCommand},
         dials::DIAL_RING_SEGMENTS,
         logs::SurfaceLogLevel,
-        managed::{DiscoveredNetworkSurface, ManagedNetworkSurface, NetworkSurfaceStatus},
+        managed::{Connection, DiscoveredNetworkSurface, ManagedSurface, SurfaceStatus},
     },
 };
 
-const ELGATO_VENDOR_ID: u16 = 0x0fd9;
 const NETWORK_DOCK_DEVICE_TYPE: u16 = 215;
 const DEFAULT_STREAM_DECK_PORT: u16 = 5343;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -64,21 +65,11 @@ const CORA_SEND_REPORT: u8 = 0x01;
 const CORA_GET_REPORT: u8 = 0x02;
 const CORA_PRIMARY_INFO_MESSAGE_ID: u32 = 1;
 const CORA_CHILD_INFO_MESSAGE_ID: u32 = 4;
-/// How much of an image survives behind a label, as a percentage.
-const STUDIO_KEY_IMAGE_SIZE: usize = 96;
-const IMAGE_REPORT_HEADER_SIZE: usize = 8;
-const KEY_TEXT_PADDING: f32 = 6.0;
-const KEY_TEXT_MAX_PX: f32 = 40.0;
-const KEY_TEXT_MIN_PX: f32 = 8.0;
-const PANGO_SCALE: i32 = 1024;
 const DIAL_RING_COMMAND: u8 = 0x0f;
 const DIAL_KNOB_COMMAND: u8 = 0x10;
 const CHILD_QUERY_INTERVAL: Duration = Duration::from_secs(5);
 /// Replies the read loop owes the device - acknowledgements and probes, never renders.
 const REPLY_QUEUE_SIZE: usize = 8;
-
-/// Keeps a badge off the bezel at every anchor.
-const OVERLAY_INSET: usize = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TransportMode {
@@ -136,19 +127,17 @@ struct OutboundReport {
 /// What the read and write loops of one connection share.
 struct ConnectionIo<'a> {
     state: &'a AppState,
-    surface: &'a ManagedNetworkSurface,
+    surface: &'a ManagedSurface,
     transport: TransportMode,
     reports_written: &'a AtomicU64,
     is_active: &'a AtomicBool,
 }
 
-/// The device is the slow end of the pipeline: every report is a padded kilobyte and one dial spin
-/// produces dozens a second. A render that has already been superseded is worthless, so only the
-/// newest state per key and per dial survives to reach the wire.
+/// What the network driver holds back from the wire: the newest render per key and dial, and the
+/// knob colours the device already shows.
 #[derive(Default)]
 struct PendingRenders {
-    keys: BTreeMap<u8, KeyRendering>,
-    dials: BTreeMap<u8, (RgbaColor, u8)>,
+    queue: RenderQueue,
     /// Knob colours already on the device. The ring report carries the level, so a spin at a fixed
     /// colour needs no knob report at all - half the bytes per detent.
     knob_colors: BTreeMap<u8, RgbaColor>,
@@ -156,18 +145,7 @@ struct PendingRenders {
 
 impl PendingRenders {
     fn push(&mut self, command: SurfaceCommand) {
-        match command {
-            SurfaceCommand::RenderKey(rendering) => {
-                self.keys.insert(rendering.key_index, rendering);
-            }
-            SurfaceCommand::RenderDialColor {
-                dial_index,
-                color,
-                lit_segments,
-            } => {
-                self.dials.insert(dial_index, (color, lit_segments));
-            }
-        }
+        self.queue.push(command);
     }
 
     /// Dials go first: they are live feedback under the user's fingers, while a key image is both
@@ -176,11 +154,11 @@ impl PendingRenders {
         &mut self,
         writer: &mut W,
         transport: TransportMode,
-        flip_image: bool,
+        face: KeyImage,
         reports_written: &AtomicU64,
         assets: Option<&Arc<AssetStore>>,
     ) -> Result<(), String> {
-        for (dial_index, (color, lit_segments)) in std::mem::take(&mut self.dials) {
+        for (dial_index, (color, lit_segments)) in self.queue.take_dials() {
             if self.knob_colors.get(&dial_index) != Some(&color) {
                 send_knob_color(writer, transport, dial_index, color.clone()).await?;
                 reports_written.fetch_add(1, Ordering::Relaxed);
@@ -189,8 +167,8 @@ impl PendingRenders {
             send_dial_ring(writer, transport, dial_index, color, lit_segments).await?;
             reports_written.fetch_add(1, Ordering::Relaxed);
         }
-        for (_, rendering) in std::mem::take(&mut self.keys) {
-            send_key_image(writer, transport, rendering, flip_image, assets).await?;
+        for (_, rendering) in self.queue.take_keys() {
+            send_key_image(writer, transport, rendering, face, assets).await?;
             reports_written.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
@@ -227,7 +205,13 @@ pub fn start_discovery(state: AppState) -> Result<(), mdns_sd::Error> {
     Ok(())
 }
 
-pub fn start_connection_monitor(state: AppState, surface: ManagedNetworkSurface) {
+pub fn start_connection_monitor(state: AppState, surface: ManagedSurface) {
+    let Connection::Network { host, port } = surface.connection.clone() else {
+        unreachable!(
+            "the network driver was started for {}, which is not a network surface",
+            surface.surface_id.0
+        );
+    };
     let (is_active, mut commands, mut brightness) = state.surfaces.activate(&surface.surface_id);
     let is_child = surface.parent_surface_id.is_some();
     // Every log emitted while the connection task runs is tagged with this, so the low-level read
@@ -235,8 +219,8 @@ pub fn start_connection_monitor(state: AppState, surface: ManagedNetworkSurface)
     let span = info_span!(
         "surface",
         id = surface.surface_id.0,
-        host = surface.host,
-        port = surface.port
+        host = host,
+        port = port
     );
 
     tokio::spawn(
@@ -250,34 +234,31 @@ pub fn start_connection_monitor(state: AppState, surface: ManagedNetworkSurface)
 
             while is_active.load(Ordering::Acquire) {
                 attempt += 1;
-                state.update_status(&surface.surface_id, NetworkSurfaceStatus::Connecting, None);
+                state.update_status(&surface.surface_id, SurfaceStatus::Connecting, None);
                 debug!(attempt, "connecting to Stream Deck");
 
-                let failure = match timeout(
-                    CONNECT_TIMEOUT,
-                    TcpStream::connect((surface.host.as_str(), surface.port)),
-                )
-                .await
-                {
-                    Ok(Ok(stream)) => match stream.set_nodelay(true) {
-                        Err(error) => Some(format!("unable to disable Nagle: {error}")),
-                        Ok(()) => handle_connection(
-                            &state,
-                            &surface,
-                            stream,
-                            &is_active,
-                            &mut commands,
-                            &mut brightness,
-                        )
-                        .await
-                        .err(),
-                    },
-                    Ok(Err(error)) => Some(error.to_string()),
-                    Err(_) => Some(format!(
-                        "connection timed out after {}s",
-                        CONNECT_TIMEOUT.as_secs()
-                    )),
-                };
+                let failure =
+                    match timeout(CONNECT_TIMEOUT, TcpStream::connect((host.as_str(), port))).await
+                    {
+                        Ok(Ok(stream)) => match stream.set_nodelay(true) {
+                            Err(error) => Some(format!("unable to disable Nagle: {error}")),
+                            Ok(()) => handle_connection(
+                                &state,
+                                &surface,
+                                stream,
+                                &is_active,
+                                &mut commands,
+                                &mut brightness,
+                            )
+                            .await
+                            .err(),
+                        },
+                        Ok(Err(error)) => Some(error.to_string()),
+                        Err(_) => Some(format!(
+                            "connection timed out after {}s",
+                            CONNECT_TIMEOUT.as_secs()
+                        )),
+                    };
                 state.surfaces.clear_input_state(&surface.surface_id);
 
                 match failure {
@@ -291,7 +272,7 @@ pub fn start_connection_monitor(state: AppState, surface: ManagedNetworkSurface)
                         );
                         state.update_status(
                             &surface.surface_id,
-                            NetworkSurfaceStatus::Unavailable,
+                            SurfaceStatus::Unavailable,
                             Some(error),
                         );
                     }
@@ -318,7 +299,7 @@ pub fn start_connection_monitor(state: AppState, surface: ManagedNetworkSurface)
 
 async fn handle_connection(
     state: &AppState,
-    surface: &ManagedNetworkSurface,
+    surface: &ManagedSurface,
     mut stream: TcpStream,
     is_active: &AtomicBool,
     commands: &mut tokio::sync::mpsc::Receiver<SurfaceCommand>,
@@ -375,6 +356,7 @@ async fn handle_connection(
         } else {
             1
         };
+        let face = key_face(&surface.model);
         info!(
             ?transport,
             initialization_attempts, "starting Stream Deck initialization before read loop"
@@ -391,14 +373,8 @@ async fn handle_connection(
             let renderings = state.surfaces.active_key_renderings(&surface.surface_id);
             let key_count = renderings.len();
             for rendering in renderings {
-                send_key_image(
-                    &mut stream,
-                    transport,
-                    rendering,
-                    surface.model == "Stream Deck XL",
-                    Some(&state.assets),
-                )
-                .await?;
+                send_key_image(&mut stream, transport, rendering, face, Some(&state.assets))
+                    .await?;
             }
             let dials = state.surfaces.active_dial_rings(&surface.surface_id);
             let dial_count = dials.len();
@@ -488,7 +464,7 @@ async fn write_loop<W: AsyncWrite + Unpin>(
 ) -> Result<(), String> {
     let (transport, reports_written) = (io.transport, io.reports_written);
     let assets = Some(&io.state.assets);
-    let flip_image = io.surface.model == "Stream Deck XL";
+    let face = key_face(&io.surface.model);
     let mut child_query_interval = interval(CHILD_QUERY_INTERVAL);
     child_query_interval.tick().await;
     let mut pending = PendingRenders::default();
@@ -525,7 +501,7 @@ async fn write_loop<W: AsyncWrite + Unpin>(
                 }
                 let started = Instant::now();
                 pending
-                    .flush(&mut writer, transport, flip_image, reports_written, assets)
+                    .flush(&mut writer, transport, face, reports_written, assets)
                     .await?;
                 let elapsed = started.elapsed();
                 if elapsed > SLOW_WRITE_WARNING {
@@ -697,7 +673,7 @@ async fn handle_legacy_packet<R: AsyncRead + Unpin>(
     );
     state
         .surfaces
-        .update_status(surface_id, NetworkSurfaceStatus::Connected, None);
+        .update_status(surface_id, SurfaceStatus::Connected, None);
 
     Ok(Some(TransportMode::Legacy))
 }
@@ -798,7 +774,7 @@ async fn handle_cora_packet<R: AsyncRead + Unpin>(
     );
     state
         .surfaces
-        .update_status(surface_id, NetworkSurfaceStatus::Connected, None);
+        .update_status(surface_id, SurfaceStatus::Connected, None);
 
     Ok(Some(TransportMode::Cora))
 }
@@ -863,6 +839,12 @@ fn register_network_dock_child(state: &AppState, parent_surface_id: &SurfaceId, 
     let Some(parent) = state.surfaces.managed(parent_surface_id) else {
         return;
     };
+    let Connection::Network {
+        host: parent_host, ..
+    } = &parent.connection
+    else {
+        return;
+    };
 
     if parent.model != "Stream Deck Network Dock" || packet.len() < 128 {
         return;
@@ -890,10 +872,7 @@ fn register_network_dock_child(state: &AppState, parent_surface_id: &SurfaceId, 
         return;
     }
 
-    if state
-        .surfaces
-        .has_managed_endpoint(&parent.host, child_port)
-    {
+    if state.surfaces.has_managed_endpoint(parent_host, child_port) {
         trace!(
             child_port,
             "dock child is already managed, nothing to register"
@@ -904,15 +883,17 @@ fn register_network_dock_child(state: &AppState, parent_surface_id: &SurfaceId, 
     let active_panel_id = state
         .surfaces
         .ensure_default_panel_for_layout(&model.layout);
-    let child = ManagedNetworkSurface {
+    let child = ManagedSurface {
         surface_id: state.surfaces.create_surface_id(),
         name: model.name.to_string(),
-        host: parent.host,
-        port: child_port,
+        connection: Connection::Network {
+            host: parent_host.clone(),
+            port: child_port,
+        },
         serial_number,
         model: model.name.to_string(),
         is_enabled: true,
-        status: NetworkSurfaceStatus::Connecting,
+        status: SurfaceStatus::Connecting,
         last_error: None,
         layout: model.layout,
         capabilities: crate::surfaces::defaults::stream_deck_capabilities(model),
@@ -981,13 +962,11 @@ fn apply_probed_identity(state: &AppState, surface_id: &SurfaceId, is_dock: bool
     state.surfaces.set_identity(surface_id, model);
 }
 
-/// Five header bytes, then one byte per dial, indexed by the dial's own wire index.
-fn dial_report_size(dials: &[DialPlacement]) -> usize {
-    5 + dials
-        .iter()
-        .map(|dial| usize::from(dial.index) + 1)
-        .max()
-        .unwrap_or(0)
+fn key_face(model: &str) -> KeyImage {
+    KeyImage {
+        is_rotated: model == STREAM_DECK_XL.name,
+        ..STUDIO_KEY_IMAGE
+    }
 }
 
 fn record_key_events(
@@ -996,60 +975,23 @@ fn record_key_events(
     packet: &[u8],
     stats: &mut ConnectionStats,
 ) {
-    if packet.len() < 2 {
-        stats.unhandled_reports += 1;
-        warn!(length = packet.len(), "input report too short to identify");
-        return;
-    }
-
+    let key_count = state
+        .surfaces
+        .managed(surface_id)
+        .map_or(0, |surface| surface.layout.key_count() as usize);
     let dials = state.surfaces.surface_dials(surface_id);
-    match packet[1] {
-        0 if packet.len() >= 36 => {
-            for key_index in 0..32 {
-                let is_pressed = packet[4 + key_index as usize] != 0;
-                state
-                    .surfaces
-                    .record_key_state(surface_id, key_index, is_pressed);
-            }
-        }
-        // Like the key report, this carries the state of every dial, so releases arrive here too.
-        3 if packet.len() >= dial_report_size(dials) && packet[4] == 0 => {
-            for dial_index in dials.iter().map(|dial| dial.index) {
-                let is_pressed = packet[5 + usize::from(dial_index)] != 0;
-                state
-                    .surfaces
-                    .record_dial_press(surface_id, dial_index, is_pressed);
-            }
-        }
-        3 if packet.len() >= dial_report_size(dials) && packet[4] == 1 => {
-            for dial_index in dials.iter().map(|dial| dial.index) {
-                let detents = packet[5 + usize::from(dial_index)] as i8;
-                state
-                    .surfaces
-                    .record_dial_turn(surface_id, dial_index, detents);
-            }
-        }
-        4 if packet.len() >= 4 => {
-            let identifier_length = usize::from(packet[2]) + usize::from(packet[3]) * 256;
-            let identifier_end = 4 + identifier_length;
-            if packet.len() >= identifier_end {
-                let identifier = String::from_utf8_lossy(&packet[4..identifier_end]);
-                info!(nfc_identifier = %identifier, "Stream Deck NFC scanned");
-            } else {
-                stats.unhandled_reports += 1;
-                warn!(
-                    identifier_length,
-                    length = packet.len(),
-                    "NFC report claims more payload than it carries"
-                );
-            }
+    let input = reports::decode_input(packet, key_count, dials);
+    match &input {
+        Input::Unidentified => {
+            stats.unhandled_reports += 1;
+            warn!(length = packet.len(), "input report too short to identify");
         }
         // Truncated variants of reports we do handle: worth a warning, since it means either a
         // short read or a report layout that differs from what we expect.
-        0 | 3 => {
+        Input::Truncated { report } => {
             stats.unhandled_reports += 1;
             warn!(
-                report = packet[1],
+                report,
                 length = packet.len(),
                 header = ?&packet[..packet.len().min(8)],
                 "input report is too short for its type"
@@ -1057,7 +999,7 @@ fn record_key_events(
         }
         // An input report the daemon has no handler for. The device does not need a reply, so this
         // is safe to skip - but it is exactly what to look at when the hardware misbehaves.
-        report => {
+        Input::Unhandled { report } => {
             stats.unhandled_reports += 1;
             debug!(
                 report,
@@ -1066,6 +1008,9 @@ fn record_key_events(
                 unhandled_reports = stats.unhandled_reports,
                 "unhandled Stream Deck input report"
             );
+        }
+        Input::Keys(_) | Input::DialPresses(_) | Input::DialTurns(_) | Input::NfcTag(_) => {
+            reports::record_input(&state.surfaces, surface_id, &input);
         }
     }
 }
@@ -1104,27 +1049,12 @@ async fn send_key_image<W: AsyncWrite + Unpin>(
     stream: &mut W,
     transport: TransportMode,
     rendering: KeyRendering,
-    flip_image: bool,
+    face: KeyImage,
     assets: Option<&Arc<AssetStore>>,
 ) -> Result<(), String> {
-    let image = render_key_image(&rendering, flip_image, assets)?;
-    let chunk_size = LEGACY_RESPONSE_SIZE - IMAGE_REPORT_HEADER_SIZE;
-    let chunk_count = (image.len() + chunk_size - 1) / chunk_size;
+    let image = render_key_image(&rendering, face, assets)?;
 
-    for (page, chunk) in image.chunks(chunk_size).enumerate() {
-        let page = u16::try_from(page).map_err(|_| "key image has too many pages".to_string())?;
-        let mut report = vec![0_u8; LEGACY_RESPONSE_SIZE];
-        report[0] = 0x02;
-        report[1] = 0x07;
-        report[2] = rendering.key_index;
-        report[3] = u8::from(usize::from(page) + 1 == chunk_count);
-        let chunk_size = u16::try_from(chunk.len())
-            .map_err(|_| "key image page exceeds Stream Deck payload size".to_string())?;
-        report[4..6].copy_from_slice(&chunk_size.to_le_bytes());
-        report[6..8].copy_from_slice(&page.to_le_bytes());
-        report[IMAGE_REPORT_HEADER_SIZE..IMAGE_REPORT_HEADER_SIZE + chunk.len()]
-            .copy_from_slice(chunk);
-
+    for report in reports::key_image_pages(rendering.key_index, &image)? {
         match transport {
             TransportMode::Legacy => write_all_timed(stream, &report, "key image").await?,
             TransportMode::Cora => {
@@ -1140,8 +1070,7 @@ async fn reset_key_stream<W: AsyncWrite + Unpin>(
     stream: &mut W,
     transport: TransportMode,
 ) -> Result<(), String> {
-    let mut report = vec![0_u8; LEGACY_RESPONSE_SIZE];
-    report[0] = 0x02;
+    let report = reports::key_stream_reset();
     match transport {
         TransportMode::Legacy => write_all_timed(stream, &report, "key stream reset").await,
         TransportMode::Cora => {
@@ -1154,9 +1083,7 @@ async fn reset_device<W: AsyncWrite + Unpin>(
     stream: &mut W,
     transport: TransportMode,
 ) -> Result<(), String> {
-    let mut report = vec![0_u8; 32];
-    report[..2].copy_from_slice(&[0x03, 0x02]);
-    send_report(stream, transport, &report).await
+    send_report(stream, transport, &reports::show_logo()).await
 }
 
 fn brightness_report(
@@ -1178,17 +1105,15 @@ fn brightness_report(
     let report_size = if transport == TransportMode::Legacy || is_primary {
         LEGACY_RESPONSE_SIZE
     } else {
-        32
+        reports::FEATURE_REPORT_SIZE
     };
-    let mut report = vec![0_u8; report_size];
-    report[..3].copy_from_slice(&[0x03, 0x08, brightness.min(100)]);
-    report
+    reports::brightness(report_size, brightness)
 }
 
 async fn send_brightness<W: AsyncWrite + Unpin>(
     stream: &mut W,
     transport: TransportMode,
-    surface: &ManagedNetworkSurface,
+    surface: &ManagedSurface,
     brightness: u8,
 ) -> Result<(), String> {
     let is_primary = surface.parent_surface_id.is_none();
@@ -1267,489 +1192,80 @@ async fn send_report<W: AsyncWrite + Unpin>(
     }
 }
 
-pub fn render_key(
-    rendering: &KeyRendering,
-    assets: Option<&Arc<AssetStore>>,
-) -> Result<Vec<u8>, String> {
-    render_key_image(rendering, false, assets)
+fn frame_cora_message(flags: u16, hid_operation: u8, message_id: u32, payload: &[u8]) -> Vec<u8> {
+    let mut packet = Vec::with_capacity(CORA_HEADER_SIZE + payload.len());
+    packet.extend_from_slice(&CORA_MAGIC);
+    packet.extend_from_slice(&flags.to_le_bytes());
+    packet.push(hid_operation);
+    packet.push(0);
+    packet.extend_from_slice(&message_id.to_le_bytes());
+    packet.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    packet.extend_from_slice(payload);
+    packet
 }
 
-/// Where a square of `size` sits for each of the nine anchors, inset from the edge so a badge never
-/// touches the bezel.
-/// An anchor as two independent axes, each 0 for the start edge, 1 for the middle and 2 for the
-/// end, so placing along one axis never has to enumerate all nine.
-fn anchor_axes(anchor: Anchor9) -> (u8, u8) {
-    match anchor {
-        Anchor9::TopStart => (0, 0),
-        Anchor9::TopCenter => (1, 0),
-        Anchor9::TopEnd => (2, 0),
-        Anchor9::CenterStart => (0, 1),
-        Anchor9::Center => (1, 1),
-        Anchor9::CenterEnd => (2, 1),
-        Anchor9::BottomStart => (0, 2),
-        Anchor9::BottomCenter => (1, 2),
-        Anchor9::BottomEnd => (2, 2),
+async fn write_cora_message<W: AsyncWrite + Unpin>(
+    stream: &mut W,
+    flags: u16,
+    hid_operation: u8,
+    message_id: u32,
+    payload: &[u8],
+) -> Result<(), String> {
+    let packet = frame_cora_message(flags, hid_operation, message_id, payload);
+    write_all_timed(stream, &packet, "Cora frame").await
+}
+
+fn discovered_surface(service: &ResolvedService) -> Option<DiscoveredNetworkSurface> {
+    if service
+        .get_property_val_str("dt")
+        .and_then(parse_device_id)
+        .is_some_and(|device_type| device_type == NETWORK_DOCK_DEVICE_TYPE)
+    {
+        return discovered_network_dock(service);
     }
+
+    let vendor_id = parse_device_id(service.get_property_val_str("vid")?)?;
+    let product_id = parse_device_id(service.get_property_val_str("pid")?)?;
+    let host = service.get_addresses().iter().next()?.to_string();
+
+    if vendor_id != ELGATO_VENDOR_ID || product_id != STREAM_DECK_STUDIO_PRODUCT_ID {
+        return None;
+    }
+
+    Some(DiscoveredNetworkSurface {
+        discovery_id: service.get_fullname().to_string(),
+        name: service.get_fullname().to_string(),
+        host,
+        port: service.get_port(),
+        serial_number: service.get_property_val_str("sn").map(str::to_string),
+        model: "Stream Deck Studio".to_string(),
+    })
 }
 
-fn anchored_origin(size: usize, anchor: Anchor9) -> (usize, usize) {
-    let far = STUDIO_KEY_IMAGE_SIZE.saturating_sub(size + OVERLAY_INSET);
-    let middle = STUDIO_KEY_IMAGE_SIZE.saturating_sub(size) / 2;
-    let (horizontal, vertical) = anchor_axes(anchor);
-    let place = |side: u8| match side {
-        0 => OVERLAY_INSET,
-        1 => middle,
-        _ => far,
-    };
-    (place(horizontal), place(vertical))
+fn discovered_network_dock(service: &ResolvedService) -> Option<DiscoveredNetworkSurface> {
+    let host = service.get_addresses().iter().next()?.to_string();
+
+    Some(DiscoveredNetworkSurface {
+        discovery_id: service.get_fullname().to_string(),
+        name: service.get_fullname().to_string(),
+        host,
+        port: service.get_port(),
+        serial_number: service.get_property_val_str("sn").map(str::to_string),
+        model: "Stream Deck Network Dock".to_string(),
+    })
 }
 
-fn draw_layer(pixels: &mut [u8], layer: &ResolvedLayer, assets: Option<&Arc<AssetStore>>) {
-    match layer {
-        ResolvedLayer::Fill { color } => draw_fill(pixels, color),
-        ResolvedLayer::Image {
-            image,
-            fit,
-            anchor,
-            scale_percent,
-            tint,
-        } => draw_image(
-            pixels,
-            image,
-            *fit,
-            *anchor,
-            *scale_percent,
-            tint.as_ref(),
-            assets,
-        ),
-        ResolvedLayer::Text {
-            text,
-            color,
-            anchor,
-            font_family,
-            font_size,
-        } => draw_text(
-            pixels,
-            text,
-            rgb(color),
-            *anchor,
-            font_family,
-            *font_size,
-            (0, STUDIO_KEY_IMAGE_SIZE),
-        ),
-        ResolvedLayer::Bar {
-            value,
-            maximum,
-            color,
-            edge,
-            thickness,
-        } => draw_bar(
-            pixels,
-            *value,
-            *maximum,
-            rgb(color),
-            *edge,
-            usize::from(*thickness),
-        ),
-        ResolvedLayer::Border { color, width } => {
-            draw_border(pixels, rgb(color), usize::from(*width))
-        }
+fn parse_device_id(value: &str) -> Option<u16> {
+    let value = value.trim();
+
+    match value.strip_prefix("0x") {
+        Some(hexadecimal_value) => u16::from_str_radix(hexadecimal_value, 16).ok(),
+        None => value.parse().ok(),
     }
 }
 
-/// Blended rather than written, so a translucent fill over a picture is a scrim.
-fn draw_fill(pixels: &mut [u8], color: &RgbaColor) {
-    let coverage = f32::from(color.alpha) / 255.0;
-    let color = (color.red, color.green, color.blue);
-    for y in 0..STUDIO_KEY_IMAGE_SIZE {
-        for x in 0..STUDIO_KEY_IMAGE_SIZE {
-            blend_pixel(pixels, x as i32, y as i32, color, coverage);
-        }
-    }
-}
-
-/// `Cover` crops to fill its square and is opaque; `Contain` keeps the whole picture and its
-/// transparency. A tint multiplies through, which turns a white-on-transparent glyph into a
-/// coloured one and leaves a photograph looking like a photograph.
-fn draw_image(
-    pixels: &mut [u8],
-    image: &AssetId,
-    fit: Fit,
-    anchor: Anchor9,
-    scale_percent: u8,
-    tint: Option<&RgbaColor>,
-    assets: Option<&Arc<AssetStore>>,
-) {
-    let Some(store) = assets else {
-        return;
-    };
-    let size = (STUDIO_KEY_IMAGE_SIZE * usize::from(scale_percent) / 100).max(1);
-    let (left, top) = anchored_origin(size, anchor);
-    let tint = tint.map(rgb);
-    let shade = |channel: u8, tint: u8| ((u16::from(channel) * u16::from(tint)) / 255) as u8;
-    let recolour = |color: (u8, u8, u8)| match tint {
-        Some(tint) => (
-            shade(color.0, tint.0),
-            shade(color.1, tint.1),
-            shade(color.2, tint.2),
-        ),
-        None => color,
-    };
-
-    match fit {
-        Fit::Cover => {
-            let Some(art) = store.decoded(image, size as u32) else {
-                return;
-            };
-            for (x, y, pixel) in art.enumerate_pixels() {
-                blend_pixel(
-                    pixels,
-                    (left + x as usize) as i32,
-                    (top + y as usize) as i32,
-                    recolour((pixel[0], pixel[1], pixel[2])),
-                    1.0,
-                );
-            }
-        }
-        Fit::Contain => {
-            let Some(art) = store.decoded_rgba(image, size as u32) else {
-                return;
-            };
-            for (x, y, pixel) in art.enumerate_pixels() {
-                blend_pixel(
-                    pixels,
-                    (left + x as usize) as i32,
-                    (top + y as usize) as i32,
-                    recolour((pixel[0], pixel[1], pixel[2])),
-                    f32::from(pixel[3]) / 255.0,
-                );
-            }
-        }
-    }
-}
-
-/// A bar along one edge. Horizontal bars grow from the start edge and vertical ones from the
-/// bottom, which is the direction each reads as "more" on a key.
-fn draw_bar(
-    pixels: &mut [u8],
-    value: u16,
-    maximum: u16,
-    color: (u8, u8, u8),
-    edge: Edge,
-    thickness: usize,
-) {
-    if maximum == 0 || thickness == 0 {
-        return;
-    }
-    let fraction = f64::from(value.min(maximum)) / f64::from(maximum);
-    let filled = (fraction * STUDIO_KEY_IMAGE_SIZE as f64).round() as usize;
-    let thickness = thickness.min(STUDIO_KEY_IMAGE_SIZE);
-
-    let (columns, rows) = match edge {
-        Edge::Top => (0..filled, 0..thickness),
-        Edge::Bottom => (
-            0..filled,
-            STUDIO_KEY_IMAGE_SIZE - thickness..STUDIO_KEY_IMAGE_SIZE,
-        ),
-        Edge::Start => (
-            0..thickness,
-            STUDIO_KEY_IMAGE_SIZE - filled..STUDIO_KEY_IMAGE_SIZE,
-        ),
-        Edge::End => (
-            STUDIO_KEY_IMAGE_SIZE - thickness..STUDIO_KEY_IMAGE_SIZE,
-            STUDIO_KEY_IMAGE_SIZE - filled..STUDIO_KEY_IMAGE_SIZE,
-        ),
-    };
-    for y in rows {
-        for x in columns.clone() {
-            set_pixel(pixels, x, y, color);
-        }
-    }
-}
-
-/// An inset frame drawn over everything else. Inset rather than outset because the key image *is*
-/// the key: there is no margin to grow into.
-fn draw_border(pixels: &mut [u8], color: (u8, u8, u8), width: usize) {
-    let width = width.min(STUDIO_KEY_IMAGE_SIZE / 2);
-    for y in 0..STUDIO_KEY_IMAGE_SIZE {
-        let is_edge_row = y < width || y >= STUDIO_KEY_IMAGE_SIZE - width;
-        for x in 0..STUDIO_KEY_IMAGE_SIZE {
-            if is_edge_row || x < width || x >= STUDIO_KEY_IMAGE_SIZE - width {
-                set_pixel(pixels, x, y, color);
-            }
-        }
-    }
-}
-
-fn render_key_image(
-    rendering: &KeyRendering,
-    flip_image: bool,
-    assets: Option<&Arc<AssetStore>>,
-) -> Result<Vec<u8>, String> {
-    let mut pixels = vec![0_u8; STUDIO_KEY_IMAGE_SIZE * STUDIO_KEY_IMAGE_SIZE * 3];
-
-    for layer in &rendering.layers {
-        match layer {
-            ResolvedLayer::Text {
-                text,
-                color,
-                anchor,
-                font_family,
-                font_size,
-            } => draw_text(
-                &mut pixels,
-                text,
-                rgb(color),
-                *anchor,
-                font_family,
-                *font_size,
-                text_vertical_bounds(&rendering.layers, *anchor),
-            ),
-            _ => draw_layer(&mut pixels, layer, assets),
-        }
-    }
-
-    if flip_image {
-        flip_pixels_180(&mut pixels, STUDIO_KEY_IMAGE_SIZE, STUDIO_KEY_IMAGE_SIZE);
-    }
-
-    let mut encoded = Vec::new();
-    Encoder::new(&mut encoded, 85)
-        .encode(
-            &pixels,
-            STUDIO_KEY_IMAGE_SIZE as u16,
-            STUDIO_KEY_IMAGE_SIZE as u16,
-            ColorType::Rgb,
-        )
-        .map_err(|error| error.to_string())?;
-
-    Ok(encoded)
-}
-
-fn text_vertical_bounds(layers: &[ResolvedLayer], text_anchor: Anchor9) -> (usize, usize) {
-    let (_, text_vertical) = anchor_axes(text_anchor);
-    let mut top = 0;
-    let mut bottom = STUDIO_KEY_IMAGE_SIZE;
-
-    for layer in layers {
-        let ResolvedLayer::Image {
-            anchor,
-            scale_percent,
-            ..
-        } = layer
-        else {
-            continue;
-        };
-        let (_, image_vertical) = anchor_axes(*anchor);
-        let size = (STUDIO_KEY_IMAGE_SIZE * usize::from(*scale_percent) / 100).max(1);
-        let (_, image_top) = anchored_origin(size, *anchor);
-
-        match (text_vertical, image_vertical) {
-            (2, 0) => top = top.max(image_top + size + KEY_TEXT_PADDING as usize),
-            (0, 2) => bottom = bottom.min(image_top.saturating_sub(KEY_TEXT_PADDING as usize)),
-            _ => {}
-        }
-    }
-
-    (top.min(bottom), bottom)
-}
-
-fn flip_pixels_180(pixels: &mut [u8], width: usize, height: usize) {
-    let pixel_count = width * height;
-    for pixel_index in 0..pixel_count / 2 {
-        let opposite_index = pixel_count - pixel_index - 1;
-        for channel in 0..3 {
-            pixels.swap(pixel_index * 3 + channel, opposite_index * 3 + channel);
-        }
-    }
-}
-
-fn rgb(color: &RgbaColor) -> (u8, u8, u8) {
-    let alpha = u16::from(color.alpha);
-    (
-        (u16::from(color.red) * alpha / u16::from(u8::MAX)) as u8,
-        (u16::from(color.green) * alpha / u16::from(u8::MAX)) as u8,
-        (u16::from(color.blue) * alpha / u16::from(u8::MAX)) as u8,
-    )
-}
-
-fn fitted_layout(
-    context: &CairoContext,
-    text: &str,
-    anchor: Anchor9,
-    font_family: &str,
-    font_size: Option<u8>,
-    (top_bound, bottom_bound): (usize, usize),
-) -> pango::Layout {
-    let layout = create_layout(context);
-    let max_width = (STUDIO_KEY_IMAGE_SIZE as f32 - KEY_TEXT_PADDING * 2.0).round() as i32;
-    let max_height = (bottom_bound.saturating_sub(top_bound) as f32 - KEY_TEXT_PADDING * 2.0)
-        .max(1.0)
-        .round() as i32;
-    layout.set_text(text);
-    layout.set_width(max_width * PANGO_SCALE);
-    layout.set_alignment(match anchor_axes(anchor).0 {
-        0 => PangoAlignment::Left,
-        1 => PangoAlignment::Center,
-        _ => PangoAlignment::Right,
-    });
-    match font_size {
-        Some(size) => {
-            layout.set_wrap(WrapMode::WordChar);
-            set_text_size(&layout, font_family, size);
-        }
-        None => fit_text_size(&layout, font_family, max_width, max_height),
-    }
-    layout
-}
-
-fn draw_text(
-    pixels: &mut [u8],
-    text: &str,
-    color: (u8, u8, u8),
-    anchor: Anchor9,
-    font_family: &str,
-    font_size: Option<u8>,
-    (top_bound, bottom_bound): (usize, usize),
-) {
-    let text = text.trim();
-    if text.is_empty() {
-        return;
-    }
-
-    let mut surface = match ImageSurface::create(
-        CairoFormat::ARgb32,
-        STUDIO_KEY_IMAGE_SIZE as i32,
-        STUDIO_KEY_IMAGE_SIZE as i32,
-    ) {
-        Ok(surface) => surface,
-        Err(error) => {
-            warn!(%error, "unable to create text surface");
-            return;
-        }
-    };
-    let context = match CairoContext::new(&surface) {
-        Ok(context) => context,
-        Err(error) => {
-            warn!(%error, "unable to create text context");
-            return;
-        }
-    };
-    let layout = fitted_layout(
-        &context,
-        text,
-        anchor,
-        font_family,
-        font_size,
-        (top_bound, bottom_bound),
-    );
-    let (_, logical) = layout.pixel_extents();
-    let (horizontal, vertical) = anchor_axes(anchor);
-    let left = match horizontal {
-        0 => KEY_TEXT_PADDING,
-        1 => (STUDIO_KEY_IMAGE_SIZE as f32 - logical.width() as f32) / 2.0,
-        _ => STUDIO_KEY_IMAGE_SIZE as f32 - KEY_TEXT_PADDING - logical.width() as f32,
-    };
-    let top = match vertical {
-        0 => top_bound as f32 + KEY_TEXT_PADDING,
-        1 => (top_bound as f32 + bottom_bound as f32 - logical.height() as f32) / 2.0,
-        _ => bottom_bound as f32 - KEY_TEXT_PADDING - logical.height() as f32,
-    };
-    context.set_source_rgb(
-        f64::from(color.0) / f64::from(u8::MAX),
-        f64::from(color.1) / f64::from(u8::MAX),
-        f64::from(color.2) / f64::from(u8::MAX),
-    );
-    context.move_to(
-        f64::from(left - logical.x() as f32),
-        f64::from(top - logical.y() as f32),
-    );
-    show_layout(&context, &layout);
-    drop(context);
-    surface.flush();
-    let stride = surface.stride() as usize;
-    let Ok(data) = surface.data() else {
-        return;
-    };
-    for y in 0..STUDIO_KEY_IMAGE_SIZE {
-        for x in 0..STUDIO_KEY_IMAGE_SIZE {
-            let offset = y * stride + x * 4;
-            let alpha_byte = data[offset + 3];
-            if alpha_byte == 0 {
-                continue;
-            }
-            let unpremultiply = |channel: u8| {
-                (u16::from(channel) * u16::from(u8::MAX) / u16::from(alpha_byte)) as u8
-            };
-            blend_pixel(
-                pixels,
-                x as i32,
-                y as i32,
-                (
-                    unpremultiply(data[offset + 2]),
-                    unpremultiply(data[offset + 1]),
-                    unpremultiply(data[offset]),
-                ),
-                f32::from(alpha_byte) / f32::from(u8::MAX),
-            );
-        }
-    }
-}
-
-/// Leaves `layout` at the largest size where whole words fit the key. At the minimum size a word
-/// that is wider than the key breaks across lines, and text taller than the key ends in an ellipsis.
-fn fit_text_size(layout: &pango::Layout, font_family: &str, max_width: i32, max_height: i32) {
-    let largest = KEY_TEXT_MAX_PX.floor() as u8;
-    let smallest = KEY_TEXT_MIN_PX.ceil() as u8;
-    layout.set_wrap(WrapMode::Word);
-    for size in (smallest..=largest).rev() {
-        set_text_size(layout, font_family, size);
-        let (width, height) = layout.pixel_size();
-        if width <= max_width && height <= max_height {
-            return;
-        }
-    }
-    layout.set_wrap(WrapMode::WordChar);
-    layout.set_height(max_height * PANGO_SCALE);
-    layout.set_ellipsize(EllipsizeMode::End);
-    let text = layout.text();
-    let shown = layout
-        .lines()
-        .last()
-        .map_or(0, |line| (line.start_index() + line.length()) as usize);
-    // Pango ellipsizes inside one paragraph and drops the paragraphs after the last shown line
-    // without a mark, so the cut text gets its own ellipsis.
-    if !layout.is_ellipsized() && shown < text.len() {
-        layout.set_text(&format!("{}\u{2026}", text[..shown].trim_end()));
-    }
-}
-
-fn set_text_size(layout: &pango::Layout, font_family: &str, size: u8) {
-    let mut description = FontDescription::from_string(font_family);
-    description.set_absolute_size(f64::from(size) * f64::from(PANGO_SCALE));
-    layout.set_font_description(Some(&description));
-}
-
-fn set_pixel(pixels: &mut [u8], x: usize, y: usize, color: (u8, u8, u8)) {
-    if x >= STUDIO_KEY_IMAGE_SIZE || y >= STUDIO_KEY_IMAGE_SIZE {
-        return;
-    }
-    let offset = (y * STUDIO_KEY_IMAGE_SIZE + x) * 3;
-    pixels[offset..offset + 3].copy_from_slice(&[color.0, color.1, color.2]);
-}
-
-fn blend_pixel(pixels: &mut [u8], x: i32, y: i32, color: (u8, u8, u8), coverage: f32) {
-    if x < 0 || y < 0 || x >= STUDIO_KEY_IMAGE_SIZE as i32 || y >= STUDIO_KEY_IMAGE_SIZE as i32 {
-        return;
-    }
-    let coverage = coverage.clamp(0.0, 1.0);
-    let offset = (y as usize * STUDIO_KEY_IMAGE_SIZE + x as usize) * 3;
-    let channels = [color.0, color.1, color.2];
-    for (index, channel) in channels.into_iter().enumerate() {
-        let background = f32::from(pixels[offset + index]);
-        let blended = background + (f32::from(channel) - background) * coverage;
-        pixels[offset + index] = blended.round().clamp(0.0, 255.0) as u8;
-    }
+pub fn default_port() -> u16 {
+    DEFAULT_STREAM_DECK_PORT
 }
 
 #[cfg(test)]
@@ -1757,15 +1273,15 @@ mod tests {
     use std::sync::atomic::AtomicU64;
 
     use super::{
-        anchored_origin, brightness_report, dial_report_size, draw_border, draw_fill,
-        fitted_layout, flip_pixels_180, parse_child_device_info, parse_primary_device_info,
-        render_key_image, text_vertical_bounds, Anchor9, CairoContext, CairoFormat, Edge, Fit,
-        ImageSurface, KeyRendering, PendingRenders, ResolvedLayer, RgbaColor, SurfaceCommand,
-        TransportMode, DIAL_RING_COMMAND, ELGATO_VENDOR_ID, KEY_TEXT_MIN_PX, KEY_TEXT_PADDING,
-        LEGACY_RESPONSE_SIZE, NETWORK_DOCK_PRODUCT_ID, OVERLAY_INSET, PANGO_SCALE,
-        STREAM_DECK_STUDIO, STUDIO_KEY_IMAGE_SIZE,
+        brightness_report, key_face, parse_child_device_info, parse_primary_device_info,
+        PendingRenders, TransportMode, DIAL_RING_COMMAND, ELGATO_VENDOR_ID, LEGACY_RESPONSE_SIZE,
+        NETWORK_DOCK_PRODUCT_ID,
     };
-    use crate::drivers::streamdeck::model::{BrightnessProtocol, STREAM_DECK_XL};
+    use crate::{
+        drivers::streamdeck::model::{BrightnessProtocol, STUDIO_KEY_IMAGE},
+        panels::rendered_state::{Anchor9, ResolvedLayer, RgbaColor},
+        surfaces::command::{KeyRendering, SurfaceCommand},
+    };
 
     fn label(text: &str) -> ResolvedLayer {
         ResolvedLayer::Text {
@@ -1774,132 +1290,6 @@ mod tests {
             anchor: Anchor9::Center,
             font_family: "sans-serif".to_string(),
             font_size: None,
-        }
-    }
-
-    fn key_text_layout(text: &str, font_size: Option<u8>) -> pango::Layout {
-        key_text_layout_in(text, Anchor9::Center, font_size, (0, STUDIO_KEY_IMAGE_SIZE))
-    }
-
-    fn key_text_layout_in(
-        text: &str,
-        anchor: Anchor9,
-        font_size: Option<u8>,
-        bounds: (usize, usize),
-    ) -> pango::Layout {
-        let surface = ImageSurface::create(CairoFormat::ARgb32, 96, 96)
-            .expect("a 96 px surface should always be created");
-        let context = CairoContext::new(&surface).expect("a cairo context should be created");
-        fitted_layout(&context, text, anchor, "sans-serif", font_size, bounds)
-    }
-
-    fn text_size_px(layout: &pango::Layout) -> i32 {
-        layout
-            .font_description()
-            .expect("a fitted layout has a font")
-            .size()
-            / PANGO_SCALE
-    }
-
-    fn ends_with_ellipsis(layout: &pango::Layout) -> bool {
-        layout.is_ellipsized() || layout.text().ends_with('\u{2026}')
-    }
-
-    fn inner_key_size() -> i32 {
-        (STUDIO_KEY_IMAGE_SIZE as f32 - KEY_TEXT_PADDING * 2.0).round() as i32
-    }
-
-    fn words_split_across_lines<'text>(
-        layout: &pango::Layout,
-        text: &'text str,
-    ) -> Vec<&'text str> {
-        let lines: Vec<(i32, i32)> = layout
-            .lines()
-            .iter()
-            .map(|line| (line.start_index(), line.start_index() + line.length()))
-            .collect();
-        text.split_whitespace()
-            .filter(|word| {
-                let start = (word.as_ptr() as usize - text.as_ptr() as usize) as i32;
-                let end = start + word.len() as i32;
-                !lines
-                    .iter()
-                    .any(|&(line_start, line_end)| line_start <= start && end <= line_end)
-            })
-            .collect()
-    }
-
-    #[test]
-    fn auto_sized_labels_keep_words_whole_inside_the_key() {
-        for text in [
-            "Livingroom Plain",
-            "Skadis LED Strip A Light",
-            "Dining Light 1 Light\non",
-            "one two three",
-        ] {
-            let layout = key_text_layout(text, None);
-            let (width, height) = layout.pixel_size();
-
-            assert_eq!(words_split_across_lines(&layout, text), Vec::<&str>::new());
-            assert!(width <= inner_key_size(), "{text:?} is {width} px wide");
-            assert!(height <= inner_key_size(), "{text:?} is {height} px tall");
-            assert!(
-                !ends_with_ellipsis(&layout),
-                "{text:?} fits and needs no ellipsis"
-            );
-        }
-    }
-
-    #[test]
-    fn a_word_wider_than_the_key_breaks_only_at_the_minimum_size() {
-        let layout = key_text_layout("Supercalifragilisticexpialidocious", None);
-
-        assert_eq!(text_size_px(&layout), KEY_TEXT_MIN_PX as i32);
-        assert!(layout.pixel_size().0 <= inner_key_size());
-        assert!(layout.line_count() > 1);
-    }
-
-    #[test]
-    fn text_that_does_not_fit_at_the_minimum_size_ends_with_an_ellipsis() {
-        let text = "the quick brown fox jumps over the lazy dog ".repeat(12);
-        let layout = key_text_layout(text.trim(), None);
-
-        assert_eq!(text_size_px(&layout), KEY_TEXT_MIN_PX as i32);
-        assert!(ends_with_ellipsis(&layout));
-        assert!(layout.pixel_size().1 <= inner_key_size());
-    }
-
-    #[test]
-    fn a_label_below_an_icon_that_loses_its_last_line_ends_with_an_ellipsis() {
-        let icon_and_label = [top_image(50), label("")];
-        let bounds = text_vertical_bounds(&icon_and_label, Anchor9::BottomCenter);
-        let layout = key_text_layout_in(
-            "Skadis LED Strip A Light\non",
-            Anchor9::BottomCenter,
-            None,
-            bounds,
-        );
-
-        assert!(ends_with_ellipsis(&layout));
-        assert!(
-            layout.pixel_size().1 <= (bounds.1 - bounds.0) as i32 - 2 * KEY_TEXT_PADDING as i32
-        );
-    }
-
-    #[test]
-    fn an_explicit_font_size_is_not_searched() {
-        let layout = key_text_layout("Livingroom Plain", Some(30));
-
-        assert_eq!(text_size_px(&layout), 30);
-    }
-
-    fn top_image(scale_percent: u8) -> ResolvedLayer {
-        ResolvedLayer::Image {
-            image: crate::identifiers::AssetId("mdi:clock-outline".to_string()),
-            fit: Fit::Contain,
-            anchor: Anchor9::TopCenter,
-            scale_percent,
-            tint: None,
         }
     }
 
@@ -1918,13 +1308,27 @@ mod tests {
             .flush(
                 &mut wire,
                 TransportMode::Legacy,
-                false,
+                STUDIO_KEY_IMAGE,
                 &AtomicU64::new(0),
                 None,
             )
             .await
             .expect("writing to a buffer should not fail");
         wire
+    }
+
+    #[test]
+    fn tcp_uses_the_studio_size_for_every_model_and_rotates_only_the_xl() {
+        assert_eq!(key_face("Stream Deck XL").side, 96);
+        assert!(key_face("Stream Deck XL").is_rotated);
+        for model in [
+            "Stream Deck Studio",
+            "Stream Deck Mk.2",
+            "Stream Deck Neo",
+            "Stream Deck Plus",
+        ] {
+            assert_eq!(key_face(model), STUDIO_KEY_IMAGE);
+        }
     }
 
     #[tokio::test]
@@ -2032,12 +1436,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dial_report_is_sized_by_the_models_own_dials() {
-        assert_eq!(dial_report_size(STREAM_DECK_STUDIO.dials), 7);
-        assert_eq!(dial_report_size(STREAM_DECK_XL.dials), 5);
-    }
-
-    #[test]
     fn parses_a_network_dock_child_report() {
         let mut payload = [0_u8; 512];
         payload[0..5].copy_from_slice(&[0x01, 0x0b, 0x7c, 0x00, 0x02]);
@@ -2060,237 +1458,4 @@ mod tests {
         payload[0..5].copy_from_slice(&[0x01, 0x0b, 0x7c, 0x00, 0x01]);
         assert_eq!(parse_child_device_info(&payload), None);
     }
-
-    #[test]
-    fn a_border_paints_the_edge_and_leaves_the_centre_alone() {
-        let mut pixels = vec![0_u8; STUDIO_KEY_IMAGE_SIZE * STUDIO_KEY_IMAGE_SIZE * 3];
-        draw_border(&mut pixels, (10, 20, 30), 4);
-
-        let at = |x: usize, y: usize| {
-            let offset = (y * STUDIO_KEY_IMAGE_SIZE + x) * 3;
-            (pixels[offset], pixels[offset + 1], pixels[offset + 2])
-        };
-        assert_eq!(at(0, 0), (10, 20, 30));
-        assert_eq!(
-            at(STUDIO_KEY_IMAGE_SIZE - 1, STUDIO_KEY_IMAGE_SIZE - 1),
-            (10, 20, 30)
-        );
-        assert_eq!(at(3, 50), (10, 20, 30), "the frame is four pixels deep");
-        assert_eq!(at(4, 50), (0, 0, 0), "and no deeper");
-        assert_eq!(at(48, 48), (0, 0, 0));
-    }
-
-    #[test]
-    fn bottom_text_reserves_space_below_a_top_image() {
-        let bounds = text_vertical_bounds(&[top_image(40)], Anchor9::BottomCenter);
-
-        assert_eq!(bounds, (48, STUDIO_KEY_IMAGE_SIZE));
-    }
-
-    #[test]
-    fn a_translucent_fill_darkens_what_is_underneath_rather_than_replacing_it() {
-        let mut pixels = vec![200_u8; STUDIO_KEY_IMAGE_SIZE * STUDIO_KEY_IMAGE_SIZE * 3];
-        draw_fill(
-            &mut pixels,
-            &RgbaColor {
-                red: 0,
-                green: 0,
-                blue: 0,
-                alpha: 128,
-            },
-        );
-
-        let at = |x: usize, y: usize| {
-            let offset = (y * STUDIO_KEY_IMAGE_SIZE + x) * 3;
-            (pixels[offset], pixels[offset + 1], pixels[offset + 2])
-        };
-        assert_eq!(
-            at(10, 10),
-            (100, 100, 100),
-            "a scrim has to leave the picture visible, not replace it"
-        );
-    }
-
-    #[test]
-    fn a_badge_sits_in_the_corner_its_anchor_names() {
-        assert_eq!(
-            anchored_origin(32, Anchor9::TopStart),
-            (OVERLAY_INSET, OVERLAY_INSET)
-        );
-        assert_eq!(
-            anchored_origin(32, Anchor9::BottomEnd),
-            (
-                STUDIO_KEY_IMAGE_SIZE - 32 - OVERLAY_INSET,
-                STUDIO_KEY_IMAGE_SIZE - 32 - OVERLAY_INSET
-            )
-        );
-        assert_eq!(anchored_origin(32, Anchor9::Center), (32, 32));
-    }
-
-    #[test]
-    fn renders_a_jpeg_for_a_stack() {
-        let image = render_key_image(
-            &KeyRendering {
-                key_index: 0,
-                layers: vec![
-                    ResolvedLayer::Fill {
-                        color: RgbaColor::opaque(10, 20, 30),
-                    },
-                    label("Hello"),
-                    ResolvedLayer::Bar {
-                        value: 1,
-                        maximum: 2,
-                        color: RgbaColor::opaque(255, 255, 255),
-                        edge: Edge::Bottom,
-                        thickness: 6,
-                    },
-                    ResolvedLayer::Border {
-                        color: RgbaColor::opaque(255, 0, 0),
-                        width: 2,
-                    },
-                ],
-                is_dimmed: false,
-            },
-            false,
-            None,
-        )
-        .expect("key rendering should encode");
-
-        assert!(image.starts_with(&[0xff, 0xd8]));
-        assert!(image.ends_with(&[0xff, 0xd9]));
-    }
-
-    #[test]
-    fn flips_xl_pixels_by_180_degrees() {
-        let mut pixels = vec![1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0];
-
-        flip_pixels_180(&mut pixels, 2, 2);
-
-        assert_eq!(pixels, vec![4, 0, 0, 3, 0, 0, 2, 0, 0, 1, 0, 0]);
-    }
-
-    #[test]
-    fn a_held_key_renders_darker_with_a_frame_that_shows_on_black() {
-        use crate::{
-            panels::rendered_state::{Layer, RenderedState},
-            rendering::context::RenderContext,
-            variables::VariableStore,
-        };
-
-        let variables = VariableStore::default();
-        let context = RenderContext::new(&variables);
-        let pixel = |face: RgbaColor, is_pressed: bool, x: u32, y: u32| {
-            let state = RenderedState {
-                layers: vec![Layer::Fill { color: face.into() }],
-                is_pressed: false,
-            };
-            let rendering = KeyRendering {
-                key_index: 0,
-                layers: context
-                    .resolve_states(&state, None, is_pressed, None)
-                    .layers,
-                is_dimmed: false,
-            };
-            let jpeg = render_key_image(&rendering, false, None).expect("a key encodes");
-            image::load_from_memory(&jpeg)
-                .expect("the device is sent a jpeg")
-                .to_rgb8()
-                .get_pixel(x, y)
-                .0
-        };
-        let middle = u32::try_from(STUDIO_KEY_IMAGE_SIZE / 2).expect("a key is small");
-
-        let orange = RgbaColor::opaque(200, 100, 50);
-        let released = pixel(orange.clone(), false, middle, middle);
-        let held = pixel(orange, true, middle, middle);
-        assert!(
-            held[0] < released[0] - 40 && held[1] < released[1] - 20 && held[0] > held[1] + 30,
-            "a held key is darker than it was but still the same colour: {released:?} then {held:?}"
-        );
-
-        let black = RgbaColor::opaque(0, 0, 0);
-        let inside = pixel(black.clone(), true, middle, middle);
-        let edge = pixel(black, true, 1, middle);
-        assert!(inside.iter().all(|channel| *channel < 10), "{inside:?}");
-        assert!(
-            edge.iter().all(|channel| *channel > 60),
-            "a frame has to show on a black key, got {edge:?}"
-        );
-    }
-}
-
-fn frame_cora_message(flags: u16, hid_operation: u8, message_id: u32, payload: &[u8]) -> Vec<u8> {
-    let mut packet = Vec::with_capacity(CORA_HEADER_SIZE + payload.len());
-    packet.extend_from_slice(&CORA_MAGIC);
-    packet.extend_from_slice(&flags.to_le_bytes());
-    packet.push(hid_operation);
-    packet.push(0);
-    packet.extend_from_slice(&message_id.to_le_bytes());
-    packet.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    packet.extend_from_slice(payload);
-    packet
-}
-
-async fn write_cora_message<W: AsyncWrite + Unpin>(
-    stream: &mut W,
-    flags: u16,
-    hid_operation: u8,
-    message_id: u32,
-    payload: &[u8],
-) -> Result<(), String> {
-    let packet = frame_cora_message(flags, hid_operation, message_id, payload);
-    write_all_timed(stream, &packet, "Cora frame").await
-}
-
-fn discovered_surface(service: &ResolvedService) -> Option<DiscoveredNetworkSurface> {
-    if service
-        .get_property_val_str("dt")
-        .and_then(parse_device_id)
-        .is_some_and(|device_type| device_type == NETWORK_DOCK_DEVICE_TYPE)
-    {
-        return discovered_network_dock(service);
-    }
-
-    let vendor_id = parse_device_id(service.get_property_val_str("vid")?)?;
-    let product_id = parse_device_id(service.get_property_val_str("pid")?)?;
-    let host = service.get_addresses().iter().next()?.to_string();
-
-    if vendor_id != ELGATO_VENDOR_ID || product_id != STREAM_DECK_STUDIO_PRODUCT_ID {
-        return None;
-    }
-
-    Some(DiscoveredNetworkSurface {
-        discovery_id: service.get_fullname().to_string(),
-        name: service.get_fullname().to_string(),
-        host,
-        port: service.get_port(),
-        serial_number: service.get_property_val_str("sn").map(str::to_string),
-        model: "Stream Deck Studio".to_string(),
-    })
-}
-
-fn discovered_network_dock(service: &ResolvedService) -> Option<DiscoveredNetworkSurface> {
-    let host = service.get_addresses().iter().next()?.to_string();
-
-    Some(DiscoveredNetworkSurface {
-        discovery_id: service.get_fullname().to_string(),
-        name: service.get_fullname().to_string(),
-        host,
-        port: service.get_port(),
-        serial_number: service.get_property_val_str("sn").map(str::to_string),
-        model: "Stream Deck Network Dock".to_string(),
-    })
-}
-
-fn parse_device_id(value: &str) -> Option<u16> {
-    let value = value.trim();
-
-    match value.strip_prefix("0x") {
-        Some(hexadecimal_value) => u16::from_str_radix(hexadecimal_value, 16).ok(),
-        None => value.parse().ok(),
-    }
-}
-
-pub fn default_port() -> u16 {
-    DEFAULT_STREAM_DECK_PORT
 }

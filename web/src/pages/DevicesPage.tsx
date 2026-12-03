@@ -66,8 +66,10 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
         meta={(
           <>
             <StatusLabel status={properties.device.status} />
-            <MetaSeparator />
-            <span class="tabular-nums">{`${properties.device.host}:${properties.device.port}`}</span>
+            <Show when={properties.device.connection_kind === "network"}>
+              <MetaSeparator />
+              <span class="tabular-nums">{`${properties.device.host}:${properties.device.port}`}</span>
+            </Show>
             <Show when={parent()}>
               {entry => (
                 <>
@@ -121,7 +123,6 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
             </div>
           )}
         </Show>
-
         <div class="surface">
           <Show
             when={deviceGridLayout(properties.device.layout)}
@@ -174,7 +175,6 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
               <For each={children()}>{child => <DeviceRow device={child} />}</For>
             </div>
           </Show>
-
           <div
             classList={{
               "grid border-t border-hairline": true,
@@ -192,10 +192,12 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
             >
               <dt class="text-muted">Model</dt>
               <dd class="text-soft">{properties.device.model}</dd>
-              <dt class="text-muted">Host</dt>
-              <dd class="text-soft tabular-nums">{properties.device.host}</dd>
-              <dt class="text-muted">Port</dt>
-              <dd class="text-soft tabular-nums">{properties.device.port}</dd>
+              <Show when={properties.device.connection_kind === "network"}>
+                <dt class="text-muted">Host</dt>
+                <dd class="text-soft tabular-nums">{properties.device.host}</dd>
+                <dt class="text-muted">Port</dt>
+                <dd class="text-soft tabular-nums">{properties.device.port}</dd>
+              </Show>
               <dt class="text-muted">Serial</dt>
               <Show when={properties.device.serial_number} fallback={<dd class="text-muted">Not reported</dd>}>
                 {serial => <dd class="text-soft tabular-nums">{serial()}</dd>}
@@ -218,7 +220,6 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
           </div>
         </div>
       </div>
-
       <DeviceLog surfaceId={properties.device.surface_id} />
     </>
   );
@@ -323,9 +324,11 @@ const DeviceRow: Component<{ device: Device; via?: Device | null; isChild?: bool
           <span class="row-meta block">
             <Show when={properties.device.model !== name()}>
               {properties.device.model}
-              {" "}
-              <MetaSeparator />
-              {" "}
+              <Show when={properties.device.host}>
+                {" "}
+                <MetaSeparator />
+                {" "}
+              </Show>
             </Show>
             {properties.device.host}
             <Show when={properties.via}>
@@ -370,7 +373,8 @@ const DeviceRow: Component<{ device: Device; via?: Device | null; isChild?: bool
 };
 
 const isSameEndpoint = (device: Device, discovered: DiscoveredDevice): boolean =>
-  (device.serial_number !== null && discovered.serial_number !== null
+  device.connection_kind === "network" && discovered.connection_kind === "network"
+  && (device.serial_number !== null && discovered.serial_number !== null
     ? device.serial_number === discovered.serial_number
     : device.host === discovered.host && device.port === discovered.port);
 
@@ -443,7 +447,6 @@ const DevicesOverview: Component = () => {
           </>
         )}
       />
-
       <section>
         <div class="section-head">
           <h2 class="label-sm">Added</h2>
@@ -470,7 +473,6 @@ const DevicesOverview: Component = () => {
           </Show>
         </div>
       </section>
-
       <section>
         <div class="section-head">
           <h2 class="label-sm">On your network</h2>

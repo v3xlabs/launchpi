@@ -102,15 +102,25 @@ supports_haptics = false
 | Field | Type | Notes |
 | --- | --- | --- |
 | `surface_id` | string | Stable identity; referenced by nothing else, but changing it orphans the device's runtime status row. |
-| `name` | string | Display name. Discovery seeds it from the mDNS service name. |
-| `host`, `port` | string, integer | TCP endpoint. Port defaults to `5343`. |
-| `serial_number` | string, optional | Used to deduplicate a discovered device against a configured one. |
+| `name` | string | Display name. Launchpi uses the mDNS service name for network discovery and the model and serial number for USB discovery. |
+| `connection_kind` | `network` or `usb` | Defaults to `network` for existing configurations. |
+| `host`, `port` | string, integer | Required for network devices. Omit both for USB devices. NixOS defaults the network port to `5343`. |
+| `serial_number` | string | Required for USB devices and optional for network devices. Launchpi uses it to find the same USB device after unplugging it. |
 | `model` | string | Matched against known model names to pick layout and quirks, such as the Stream Deck XL image flip. |
 | `layout` | enum | `[devices.layout.Grid]` with `columns` and `rows`, or `layout = "Freeform"` for keyless surfaces such as the Network Dock. |
 | `capabilities` | table | Gates which panels may be assigned. |
 | `active_panel_id` | string, optional | Must name a panel whose layout and capabilities are compatible. |
 | `brightness` | integer | Preferred awake backlight brightness from `0` through `100`. Defaults to `100`. Manual display-off state is runtime-only. |
 | `is_enabled` | boolean | A disabled device is not connected to. |
+
+Launchpi reads versions 1 to 3.
+It writes version 2 for network-only configuration and version 3 when it stores a USB device.
+It discovers the Stream Deck XL, Original V2 and Mk.2 at startup and when you plug them in, without a manual entry.
+The USB device keeps its `surface_id` and panel assignment when it reconnects, even if Linux gives it a different `hidraw` node.
+USB discovery does not depend on `LAUNCHPI_DISCOVERY`, which controls mDNS only.
+
+The NixOS module grants the service group read and write access to supported Stream Deck `hidraw` nodes.
+On other Linux installations, the daemon's user needs equivalent access.
 
 Connection status and last error are runtime state and never appear here.
 Network Dock children are enumerated from the dock at connect time and are not

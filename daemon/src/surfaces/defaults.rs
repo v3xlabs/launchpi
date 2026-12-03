@@ -9,7 +9,7 @@ use crate::{
     },
     surfaces::{
         layout::{SurfaceCapabilities, SurfaceLayout, SurfacePosition},
-        managed::{ManagedNetworkSurface, NetworkSurfaceStatus},
+        managed::{Connection, ManagedSurface, SurfaceStatus},
         panels::is_compatible,
     },
 };
@@ -29,14 +29,16 @@ pub fn studio_capabilities() -> SurfaceCapabilities {
 }
 
 pub(super) fn default_device(
-    devices: &[ManagedNetworkSurface],
+    devices: &[ManagedSurface],
     active_panel_id: Option<PanelId>,
-) -> ManagedNetworkSurface {
-    ManagedNetworkSurface {
+) -> ManagedSurface {
+    ManagedSurface {
         surface_id: SurfaceId(format!("stream-deck-studio-{}", devices.len() + 1)),
         name: "Stream Deck Studio".to_string(),
-        host: "127.0.0.1".to_string(),
-        port: crate::drivers::streamdeck::studio::default_port(),
+        connection: Connection::Network {
+            host: "127.0.0.1".to_string(),
+            port: crate::drivers::streamdeck::studio::default_port(),
+        },
         serial_number: None,
         model: "Stream Deck Studio".to_string(),
         layout: SurfaceLayout::Grid {
@@ -50,7 +52,7 @@ pub(super) fn default_device(
         open_subpanels: Vec::new(),
         is_enabled: true,
         parent_surface_id: None,
-        status: NetworkSurfaceStatus::Connecting,
+        status: SurfaceStatus::Connecting,
         last_error: None,
     }
 }
@@ -93,10 +95,7 @@ pub(crate) fn default_panel() -> Panel {
     }
 }
 
-pub(super) fn repair_panel_assignments(
-    devices: &mut [ManagedNetworkSurface],
-    panels: &mut Vec<Panel>,
-) {
+pub(super) fn repair_panel_assignments(devices: &mut [ManagedSurface], panels: &mut Vec<Panel>) {
     let needs_studio_panel = devices.iter().any(|device| {
         device.active_panel_id.as_ref().is_none_or(|panel_id| {
             panels

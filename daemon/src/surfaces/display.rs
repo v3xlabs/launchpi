@@ -5,7 +5,7 @@ use crate::{
     identifiers::SurfaceId,
     panels::rendered_state::RgbaColor,
     plugins::engine::InputEvent,
-    surfaces::{logs::SurfaceLogLevel, managed::ManagedNetworkSurface, registry::SurfaceRegistry},
+    surfaces::{logs::SurfaceLogLevel, managed::ManagedSurface, registry::SurfaceRegistry},
 };
 
 pub const MAX_BRIGHTNESS: u8 = 100;
@@ -32,7 +32,7 @@ impl SurfaceRegistry {
         &self,
         surface_ids: &[SurfaceId],
         brightness: u8,
-    ) -> Result<Vec<ManagedNetworkSurface>, String> {
+    ) -> Result<Vec<ManagedSurface>, String> {
         if brightness > MAX_BRIGHTNESS {
             return Err(format!("brightness must be between 0 and {MAX_BRIGHTNESS}"));
         }
@@ -47,7 +47,7 @@ impl SurfaceRegistry {
         &self,
         surface_ids: &[SurfaceId],
         is_display_off: bool,
-    ) -> Result<Vec<ManagedNetworkSurface>, String> {
+    ) -> Result<Vec<ManagedSurface>, String> {
         let targets = self.resolve_display_targets(surface_ids)?;
         Ok(targets
             .into_iter()
@@ -105,7 +105,7 @@ impl SurfaceRegistry {
         &self,
         surface_id: &SurfaceId,
         brightness: u8,
-    ) -> Option<ManagedNetworkSurface> {
+    ) -> Option<ManagedSurface> {
         let surface = {
             let mut managed = self.managed.write().unwrap();
             let parent_id = managed.get(&surface_id.0)?.parent_surface_id.clone();
@@ -128,7 +128,7 @@ impl SurfaceRegistry {
         &self,
         surface_id: &SurfaceId,
         is_display_off: bool,
-    ) -> Option<ManagedNetworkSurface> {
+    ) -> Option<ManagedSurface> {
         let surface = {
             let mut managed = self.managed.write().unwrap();
             let surface = managed.get_mut(&surface_id.0)?;
@@ -196,7 +196,7 @@ impl SurfaceRegistry {
         Some(surface)
     }
 
-    fn send_effective_brightness(&self, surface: &ManagedNetworkSurface) {
+    fn send_effective_brightness(&self, surface: &ManagedSurface) {
         let brightness = if surface.is_display_off {
             0
         } else {
@@ -212,7 +212,7 @@ impl SurfaceRegistry {
         }
     }
 
-    fn emit_display_state(&self, surface: &ManagedNetworkSurface) {
+    fn emit_display_state(&self, surface: &ManagedSurface) {
         self.emit(ServerEvent::DisplayState {
             surface_id: surface.surface_id.clone(),
             brightness: surface.brightness,

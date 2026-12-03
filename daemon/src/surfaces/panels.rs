@@ -13,7 +13,7 @@ use crate::{
         defaults::{color, studio_capabilities, white},
         layout::{SurfaceCapabilities, SurfaceLayout, SurfacePosition},
         logs::SurfaceLogLevel,
-        managed::ManagedNetworkSurface,
+        managed::ManagedSurface,
         registry::SurfaceRegistry,
     },
 };
@@ -145,7 +145,7 @@ impl SurfaceRegistry {
         &self,
         surface_id: &str,
         panel_id: &str,
-    ) -> Result<ManagedNetworkSurface, String> {
+    ) -> Result<ManagedSurface, String> {
         let panel = self
             .panel(panel_id)
             .ok_or_else(|| "panel was not found".to_string())?;
@@ -173,7 +173,7 @@ impl SurfaceRegistry {
     }
 }
 
-pub(super) fn is_compatible(device: &ManagedNetworkSurface, panel: &Panel) -> bool {
+pub(super) fn is_compatible(device: &ManagedSurface, panel: &Panel) -> bool {
     matches!((&device.layout, &panel.layout), (SurfaceLayout::Grid { columns: dc, rows: dr }, PanelLayout { columns: pc, rows: pr }) if dc == pc && dr == pr)
         && supports(&device.capabilities, &panel.capabilities)
 }

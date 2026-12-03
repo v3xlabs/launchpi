@@ -10,7 +10,7 @@ use crate::{
     identifiers::SurfaceId,
     surfaces::{
         holds::HeldInput,
-        managed::{status_label, NetworkSurfaceStatus},
+        managed::{status_label, SurfaceStatus},
         registry::SurfaceRegistry,
     },
 };
@@ -49,7 +49,7 @@ pub enum SurfaceInput {
 pub enum SurfaceInputError {
     UnknownSurface,
     Disabled,
-    NotConnected(NetworkSurfaceStatus),
+    NotConnected(SurfaceStatus),
     UnknownKey(u8),
     UnknownDial(u8),
     InvalidClientId,
@@ -107,7 +107,7 @@ impl SurfaceRegistry {
         if !device.is_enabled {
             return Err(SurfaceInputError::Disabled);
         }
-        if device.status != NetworkSurfaceStatus::Connected {
+        if device.status != SurfaceStatus::Connected {
             return Err(SurfaceInputError::NotConnected(device.status));
         }
         match input {
@@ -206,7 +206,7 @@ mod tests {
 
     fn connected_studio_registry() -> (SurfaceRegistry, SurfaceId) {
         let (registry, surface_id) = studio_registry();
-        registry.update_status(&surface_id, NetworkSurfaceStatus::Connected, None);
+        registry.update_status(&surface_id, SurfaceStatus::Connected, None);
         (registry, surface_id)
     }
 
@@ -427,21 +427,17 @@ mod tests {
 
         assert_eq!(
             registry.record_input(&surface_id, key(0, true)),
-            Err(SurfaceInputError::NotConnected(
-                NetworkSurfaceStatus::Connecting
-            ))
+            Err(SurfaceInputError::NotConnected(SurfaceStatus::Connecting))
         );
 
         registry.update_status(
             &surface_id,
-            NetworkSurfaceStatus::Unavailable,
+            SurfaceStatus::Unavailable,
             Some("connection refused".to_string()),
         );
         assert_eq!(
             registry.record_input(&surface_id, key(0, true)),
-            Err(SurfaceInputError::NotConnected(
-                NetworkSurfaceStatus::Unavailable
-            ))
+            Err(SurfaceInputError::NotConnected(SurfaceStatus::Unavailable))
         );
         assert!(registry.inventory().key_states.is_empty());
         assert!(actions.try_recv().is_err());

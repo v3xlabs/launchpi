@@ -14,7 +14,8 @@ Although originally built to support the Novation Launchpad, we have redesigned 
 
 ## Mechanisms
 
-Launchpi keeps track of the different "surfaces" that are attached, surfaces can be added via the webui, configuration, or auto discovered via usb if enabled.
+Launchpi discovers supported USB Stream Decks at startup and when they are plugged in.
+Network devices can be found through mDNS, added in the web UI, or declared in configuration.
 Surfaces could range from anything with pure button input (ie a keyboard), to sliders, faders, velocity, and knobs (midi devices), to color feedback (launchpads), and visual feedback (streamdecks).
 
 Panels are a virtual concept that is rendered out to the surface if possible.

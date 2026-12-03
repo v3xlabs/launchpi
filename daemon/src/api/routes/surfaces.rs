@@ -15,6 +15,7 @@ use crate::{
     api::{error::ApiError, routes::config::ExportQuery},
     config::{device_discovery_enabled, is_read_only},
     drivers::streamdeck::{
+        key_image,
         model::{model_by_name, STREAM_DECK_STUDIO},
         studio,
     },
@@ -30,9 +31,7 @@ use crate::{
         input::{SurfaceInput, SurfaceInputError},
         inventory::DeviceInventory,
         layout::{SurfaceCapabilities, SurfaceLayout},
-        managed::{
-            AddNetworkSurface, ManagedNetworkSurface, NetworkSurfaceStatus, UpdateNetworkSurface,
-        },
+        managed::{AddNetworkSurface, Connection, ManagedSurface, SurfaceStatus, UpdateSurface},
     },
 };
 
@@ -201,23 +200,26 @@ async fn render_key(
         layers: resolved.layers,
         is_dimmed: false,
     };
-    let image = studio::render_key(&rendering, Some(&state.assets)).map_err(|error| ApiError {
-        status: StatusCode::INTERNAL_SERVER_ERROR,
-        message: error,
-    })?;
+    let image =
+        key_image::render_key(&rendering, Some(&state.assets)).map_err(|error| ApiError {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            message: error,
+        })?;
     Ok(([(axum::http::header::CONTENT_TYPE, "image/jpeg")], image))
 }
 
 async fn add_device(
     State(state): State<AppState>,
     Json(request): Json<AddNetworkSurface>,
-) -> Result<Json<ManagedNetworkSurface>, ApiError> {
+) -> Result<Json<ManagedSurface>, ApiError> {
     let model = request.kind.model();
-    let surface = ManagedNetworkSurface {
+    let surface = ManagedSurface {
         surface_id: state.surfaces.create_surface_id(),
         name: non_empty(request.name, "name")?,
-        host: non_empty(request.host, "host")?,
-        port: request.port.unwrap_or_else(studio::default_port),
+        connection: Connection::Network {
+            host: non_empty(request.host, "host")?,
+            port: request.port.unwrap_or_else(studio::default_port),
+        },
         serial_number: request.serial_number,
         model: model.name.to_string(),
         layout: model.layout,
@@ -228,7 +230,7 @@ async fn add_device(
         open_subpanels: Vec::new(),
         is_enabled: true,
         parent_surface_id: None,
-        status: NetworkSurfaceStatus::Connecting,
+        status: SurfaceStatus::Connecting,
         last_error: None,
     };
     let surface = state.surfaces.add_managed(surface);
@@ -240,7 +242,7 @@ async fn add_device(
 async fn add_discovered_device(
     State(state): State<AppState>,
     Path(discovery_id): Path<String>,
-) -> Result<Json<ManagedNetworkSurface>, ApiError> {
+) -> Result<Json<ManagedSurface>, ApiError> {
     let discovered = state
         .surfaces
         .discovered(&discovery_id)
@@ -254,11 +256,13 @@ async fn add_discovered_device(
     // Discovery only advertises a model name. Anything it does not name is assumed to be a Studio,
     // which is what it was before probing existed; connecting corrects the identity either way.
     let model = model_by_name(&discovered.model).unwrap_or(&STREAM_DECK_STUDIO);
-    let surface = ManagedNetworkSurface {
+    let surface = ManagedSurface {
         surface_id: state.surfaces.create_surface_id(),
         name: discovered.name,
-        host: discovered.host,
-        port: discovered.port,
+        connection: Connection::Network {
+            host: discovered.host,
+            port: discovered.port,
+        },
         serial_number: discovered.serial_number,
         model: discovered.model,
         layout: model.layout,
@@ -269,7 +273,7 @@ async fn add_discovered_device(
         open_subpanels: Vec::new(),
         is_enabled: true,
         parent_surface_id: None,
-        status: NetworkSurfaceStatus::Connecting,
+        status: SurfaceStatus::Connecting,
         last_error: None,
     };
     let surface = state.surfaces.add_managed(surface);
@@ -281,15 +285,19 @@ async fn add_discovered_device(
 async fn update_device(
     State(state): State<AppState>,
     Path(surface_id): Path<String>,
-    Json(request): Json<UpdateNetworkSurface>,
-) -> Result<Json<ManagedNetworkSurface>, ApiError> {
+    Json(request): Json<UpdateSurface>,
+) -> Result<Json<ManagedSurface>, ApiError> {
     let surface = state
         .surfaces
         .set_enabled(&surface_id, request.is_enabled)
         .ok_or_else(|| ApiError::not_found("managed device"))?;
     let _ = state.persist_configuration();
     if request.is_enabled {
-        studio::start_connection_monitor(state, surface.clone());
+        // A USB deck is not dialled. Enabling it asks the USB driver to look at what is plugged in.
+        match surface.connection {
+            Connection::Network { .. } => studio::start_connection_monitor(state, surface.clone()),
+            Connection::Usb => state.surfaces.request_usb_scan(),
+        }
     }
     Ok(Json(surface))
 }
@@ -308,7 +316,7 @@ async fn assign_active_panel(
     State(state): State<AppState>,
     Path(surface_id): Path<String>,
     Json(request): Json<AssignPanelRequest>,
-) -> Result<Json<ManagedNetworkSurface>, ApiError> {
+) -> Result<Json<ManagedSurface>, ApiError> {
     let device = state
         .surfaces
         .assign_active_panel(&surface_id, &request.panel_id)
@@ -361,7 +369,7 @@ impl From<SurfaceInputError> for ApiError {
 async fn set_surface_display(
     State(state): State<AppState>,
     Json(request): Json<SetSurfaceDisplayRequest>,
-) -> Result<Json<Vec<ManagedNetworkSurface>>, ApiError> {
+) -> Result<Json<Vec<ManagedSurface>>, ApiError> {
     state
         .surfaces
         .set_display_off_for(&request.surface_ids, request.is_display_off)
@@ -372,7 +380,7 @@ async fn set_surface_display(
 async fn set_surface_brightness(
     State(state): State<AppState>,
     Json(request): Json<SetSurfaceBrightnessRequest>,
-) -> Result<Json<Vec<ManagedNetworkSurface>>, ApiError> {
+) -> Result<Json<Vec<ManagedSurface>>, ApiError> {
     let surfaces = state
         .surfaces
         .set_brightness_for(&request.surface_ids, request.brightness)
@@ -532,9 +540,7 @@ mod tests {
         );
         assert_eq!(status(SurfaceInputError::Disabled), StatusCode::CONFLICT);
         assert_eq!(
-            status(SurfaceInputError::NotConnected(
-                NetworkSurfaceStatus::Unavailable
-            )),
+            status(SurfaceInputError::NotConnected(SurfaceStatus::Unavailable)),
             StatusCode::CONFLICT
         );
         assert_eq!(

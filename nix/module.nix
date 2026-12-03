@@ -135,12 +135,19 @@
     };
   };
 
-  device = types.submodule {
+  device = types.submodule ({config, ...}: {
     options = {
       surface_id = lib.mkOption {type = types.str;};
       name = lib.mkOption {type = types.str;};
-      host = lib.mkOption {type = types.str;};
-      port = lib.mkOption {type = types.port; default = 5343;};
+      connection_kind = lib.mkOption {
+        type = types.enum ["network" "usb"];
+        default = "network";
+      };
+      host = lib.mkOption {type = types.nullOr types.str; default = null;};
+      port = lib.mkOption {
+        type = types.nullOr types.port;
+        default = if config.connection_kind == "network" then 5343 else null;
+      };
       serial_number = lib.mkOption {type = types.nullOr types.str; default = null;};
       model = lib.mkOption {
         type = types.enum [
@@ -159,7 +166,7 @@
       brightness = lib.mkOption {type = types.ints.between 0 100; default = 100;};
       enable = lib.mkOption {type = types.bool; default = true;};
     };
-  };
+  });
 
   userValue = types.submodule {
     options = {
@@ -215,7 +222,7 @@
   settingsDir = pkgs.runCommand "launchpi-config" {} ''
     mkdir -p "$out/plugins"
     ln -s ${toml.generate "devices.toml" {
-      version = 2;
+      version = if lib.any (device: (device.connection_kind or "network") == "usb") configuredDevices then 3 else 2;
       devices = configuredDevices;
     }} "$out/devices.toml"
     ln -s ${toml.generate "panels.toml" {version = 5; panels = configuredPanels;}} "$out/panels.toml"
@@ -297,7 +304,7 @@ in {
           devices = lib.mkOption {
             type = lib.types.listOf deviceSource;
             default = [];
-            description = "Configured network devices or TOML documents containing devices.";
+            description = "Configured devices or TOML documents containing devices.";
           };
 
           panels = lib.mkOption {
@@ -334,6 +341,15 @@ in {
         assertion = cfg.settings == null || lib.all (name: builtins.match "[a-z0-9][a-z0-9-]*\\.[a-z0-9][a-z0-9-]*" name != null) (lib.attrNames cfg.settings.plugins);
         message = "services.launchpi.settings.plugins keys must be <type>.<name> filename stems.";
       }
+      {
+        assertion = cfg.settings == null || lib.all (
+          device:
+            if (device.connection_kind or "network") == "usb"
+            then !(device ? host) && !(device ? port) && (device.serial_number or "") != ""
+            else (device ? host) && (device ? port)
+        ) configuredDevices;
+        message = "Launchpi network devices need a host and port; USB devices need a serial number and no host or port.";
+      }
     ];
 
     users.groups = lib.optionalAttrs (cfg.group == "launchpi") {
@@ -346,6 +362,10 @@ in {
         inherit (cfg) group;
       };
     };
+
+    services.udev.extraRules = ''
+      SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", ATTRS{idProduct}=="006c|006d|0080|008f|00a5", MODE="0660", GROUP="${cfg.group}"
+    '';
 
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [cfg.port];
 

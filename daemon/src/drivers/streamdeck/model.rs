@@ -2,6 +2,7 @@ use serde::Serialize;
 
 use crate::surfaces::layout::SurfaceLayout;
 
+pub const ELGATO_VENDOR_ID: u16 = 0x0fd9;
 pub const STREAM_DECK_STUDIO_PRODUCT_ID: u16 = 0x00aa;
 /// The dock is not a USB device, so it has no real product id; the protocol reports this one.
 pub const NETWORK_DOCK_PRODUCT_ID: u16 = 0xffff;
@@ -25,6 +26,21 @@ pub enum BrightnessProtocol {
     Gen2,
 }
 
+/// The picture one key shows: a square JPEG, turned half a revolution first when the screen is
+/// mounted upside down.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct KeyImage {
+    /// Edge of the square in pixels.
+    pub side: usize,
+    pub is_rotated: bool,
+}
+
+/// What the Studio shows, and so what the network driver has always drawn.
+pub const STUDIO_KEY_IMAGE: KeyImage = KeyImage {
+    side: 96,
+    is_rotated: false,
+};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StreamDeckModel {
     pub name: &'static str,
@@ -33,11 +49,24 @@ pub struct StreamDeckModel {
     pub dials: &'static [DialPlacement],
     pub supports_brightness: bool,
     pub brightness_protocol: BrightnessProtocol,
+    /// `None` for models that do not take JPEG key images over the 1024-byte report protocol:
+    /// the Gen 1 decks want BMP, and the dock has no keys.
+    pub key_image: Option<KeyImage>,
+    /// Whether the daemon drives this model over USB HID. Only models that speak the same
+    /// reports as the network driver qualify, so a Gen 1 deck, the Studio and the dock stay out
+    /// even though they share a vendor id or a name with models that do.
+    pub supports_usb: bool,
 }
 
 impl StreamDeckModel {
     pub fn has_dial(&self, index: u8) -> bool {
         self.dials.iter().any(|dial| dial.index == index)
+    }
+
+    /// The face the model's keys are drawn with. Models without a JPEG protocol of their own
+    /// get the Studio's, which is what the network driver sent them before models had faces.
+    pub fn key_face(&self) -> KeyImage {
+        self.key_image.unwrap_or(STUDIO_KEY_IMAGE)
     }
 }
 
@@ -51,6 +80,8 @@ pub const STREAM_DECK: StreamDeckModel = StreamDeckModel {
     dials: &[],
     supports_brightness: true,
     brightness_protocol: BrightnessProtocol::Gen1,
+    key_image: None,
+    supports_usb: false,
 };
 
 pub const STREAM_DECK_ORIGINAL_V2: StreamDeckModel = StreamDeckModel {
@@ -63,6 +94,11 @@ pub const STREAM_DECK_ORIGINAL_V2: StreamDeckModel = StreamDeckModel {
     dials: &[],
     supports_brightness: true,
     brightness_protocol: BrightnessProtocol::Gen2,
+    key_image: Some(KeyImage {
+        side: 72,
+        is_rotated: true,
+    }),
+    supports_usb: true,
 };
 
 pub const STREAM_DECK_MINI: StreamDeckModel = StreamDeckModel {
@@ -75,6 +111,8 @@ pub const STREAM_DECK_MINI: StreamDeckModel = StreamDeckModel {
     dials: &[],
     supports_brightness: true,
     brightness_protocol: BrightnessProtocol::Gen1,
+    key_image: None,
+    supports_usb: false,
 };
 
 pub const STREAM_DECK_XL: StreamDeckModel = StreamDeckModel {
@@ -87,6 +125,11 @@ pub const STREAM_DECK_XL: StreamDeckModel = StreamDeckModel {
     dials: &[],
     supports_brightness: true,
     brightness_protocol: BrightnessProtocol::Gen2,
+    key_image: Some(KeyImage {
+        side: 96,
+        is_rotated: true,
+    }),
+    supports_usb: true,
 };
 
 pub const STREAM_DECK_MK2: StreamDeckModel = StreamDeckModel {
@@ -99,6 +142,11 @@ pub const STREAM_DECK_MK2: StreamDeckModel = StreamDeckModel {
     dials: &[],
     supports_brightness: true,
     brightness_protocol: BrightnessProtocol::Gen2,
+    key_image: Some(KeyImage {
+        side: 72,
+        is_rotated: true,
+    }),
+    supports_usb: true,
 };
 
 pub const STREAM_DECK_PLUS: StreamDeckModel = StreamDeckModel {
@@ -136,6 +184,11 @@ pub const STREAM_DECK_PLUS: StreamDeckModel = StreamDeckModel {
     ],
     supports_brightness: true,
     brightness_protocol: BrightnessProtocol::Gen2,
+    key_image: Some(KeyImage {
+        side: 120,
+        is_rotated: false,
+    }),
+    supports_usb: false,
 };
 
 /// The Neo's two extra buttons are touch contacts, not rotary encoders, so it declares no dials.
@@ -149,6 +202,11 @@ pub const STREAM_DECK_NEO: StreamDeckModel = StreamDeckModel {
     dials: &[],
     supports_brightness: true,
     brightness_protocol: BrightnessProtocol::Gen2,
+    key_image: Some(KeyImage {
+        side: 96,
+        is_rotated: true,
+    }),
+    supports_usb: false,
 };
 
 pub const STREAM_DECK_STUDIO: StreamDeckModel = StreamDeckModel {
@@ -174,6 +232,8 @@ pub const STREAM_DECK_STUDIO: StreamDeckModel = StreamDeckModel {
     ],
     supports_brightness: true,
     brightness_protocol: BrightnessProtocol::Gen2,
+    key_image: Some(STUDIO_KEY_IMAGE),
+    supports_usb: false,
 };
 
 /// A hub rather than a surface: the Stream Deck plugged into it is registered as its own device.
@@ -184,6 +244,8 @@ pub const STREAM_DECK_NETWORK_DOCK: StreamDeckModel = StreamDeckModel {
     dials: &[],
     supports_brightness: false,
     brightness_protocol: BrightnessProtocol::Gen2,
+    key_image: None,
+    supports_usb: false,
 };
 
 pub const MODELS: &[StreamDeckModel] = &[
@@ -205,6 +267,18 @@ pub fn model_for_product_id(product_id: u16) -> &'static StreamDeckModel {
         .iter()
         .find(|model| model.product_ids.contains(&product_id))
         .unwrap_or(&STREAM_DECK)
+}
+
+/// The model of a USB device this daemon drives, or nothing. Unlike `model_for_product_id` this
+/// never falls back: an Elgato light, a microphone or a deck of a generation with another
+/// protocol must stay unopened, not be mistaken for a Stream Deck.
+pub fn usb_model(vendor_id: u16, product_id: u16) -> Option<&'static StreamDeckModel> {
+    if vendor_id != ELGATO_VENDOR_ID {
+        return None;
+    }
+    MODELS
+        .iter()
+        .find(|model| model.supports_usb && model.product_ids.contains(&product_id))
 }
 
 /// Resolves the model a stored device was recorded as. `model` is a persisted string, so a device
@@ -279,5 +353,41 @@ mod tests {
         assert!(!STREAM_DECK_STUDIO.has_dial(2));
         assert!(STREAM_DECK_PLUS.has_dial(3));
         assert!(!STREAM_DECK_XL.has_dial(0));
+    }
+
+    #[test]
+    fn usb_opens_exactly_the_decks_that_speak_the_network_reports_with_their_own_key_faces() {
+        let usb = |product_id| {
+            usb_model(ELGATO_VENDOR_ID, product_id).map(|model| {
+                let face = model.key_face();
+                (
+                    model.name,
+                    face.side,
+                    face.is_rotated,
+                    model.layout.key_count(),
+                )
+            })
+        };
+
+        assert_eq!(usb(0x006d), Some(("Stream Deck Original V2", 72, true, 15)));
+        assert_eq!(usb(0x0080), Some(("Stream Deck Mk.2", 72, true, 15)));
+        assert_eq!(usb(0x00a5), Some(("Stream Deck Mk.2", 72, true, 15)));
+        assert_eq!(usb(0x006c), Some(("Stream Deck XL", 96, true, 32)));
+        assert_eq!(usb(0x008f), Some(("Stream Deck XL", 96, true, 32)));
+        for product_id in [
+            0x0060,
+            0x0063,
+            0x0090,
+            0x00b3,
+            0x0084,
+            0x009a,
+            STREAM_DECK_STUDIO_PRODUCT_ID,
+            NETWORK_DOCK_PRODUCT_ID,
+            0x00ba,
+            0xdead,
+        ] {
+            assert_eq!(usb(product_id), None, "product id {product_id:#06x}");
+        }
+        assert_eq!(usb_model(0x1038, 0x006c), None, "another vendor's XL id");
     }
 }

@@ -298,7 +298,7 @@ fn exported_plugin(
 mod tests {
     use super::*;
     use crate::surfaces::{
-        defaults::default_panel, managed::NetworkSurfaceStatus, registry::SurfaceRegistry,
+        defaults::default_panel, managed::SurfaceStatus, registry::SurfaceRegistry,
     };
 
     fn value(name: &str, value: &str) -> Entry {
@@ -361,7 +361,7 @@ mod tests {
         let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
         let device = registry.managed_surfaces().remove(0);
         let mut running = device.clone();
-        running.status = NetworkSurfaceStatus::Unavailable;
+        running.status = SurfaceStatus::Unavailable;
         running.last_error = Some("refused".to_string());
         running.is_display_off = true;
 

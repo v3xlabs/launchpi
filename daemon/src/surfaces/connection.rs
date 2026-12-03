@@ -56,6 +56,27 @@ impl SurfaceRegistry {
         }
     }
 
+    /// Ends the connection that `is_active` belongs to, but only while it is still the surface's
+    /// current one. A session that ends by itself may find a newer one already attached to the
+    /// same surface, because a quick replug starts the new session before the old one noticed
+    /// the unplug, and it must not tear that one down. Returns whether this call released it.
+    pub fn release(&self, surface_id: &SurfaceId, is_active: &Arc<AtomicBool>) -> bool {
+        {
+            let mut connections = self.active_connections.write().unwrap();
+            match connections.get(&surface_id.0) {
+                Some(connection) if Arc::ptr_eq(&connection.is_active, is_active) => {
+                    connections.remove(&surface_id.0);
+                }
+                _ => return false,
+            }
+        }
+        is_active.store(false, Ordering::Release);
+        self.clear_input_state(surface_id);
+        self.reset_dial_positions(&surface_id.0);
+        self.rendered.forget(&surface_id.0);
+        true
+    }
+
     pub fn clear_input_state(&self, surface_id: &SurfaceId) {
         self.holds.clear_surface(&surface_id.0);
         let pressed_keys = {
@@ -174,5 +195,25 @@ mod tests {
         ));
         assert!(registry.key_states.read().unwrap().is_empty());
         assert!(registry.pressed_controls.read().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_replaced_connection_cannot_release_the_one_that_replaced_it() {
+        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let surface_id = registry.managed_surfaces()[0].surface_id.clone();
+
+        let (first, _first_commands, _first_brightness) = registry.activate(&surface_id);
+        let (second, _second_commands, _second_brightness) = registry.activate(&surface_id);
+
+        assert!(
+            !first.load(Ordering::Acquire),
+            "attaching a new connection ends the old one"
+        );
+        assert!(!registry.release(&surface_id, &first));
+        assert!(second.load(Ordering::Acquire));
+
+        assert!(registry.release(&surface_id, &second));
+        assert!(!second.load(Ordering::Acquire));
+        assert!(!registry.release(&surface_id, &second));
     }
 }

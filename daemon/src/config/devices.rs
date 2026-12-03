@@ -10,9 +10,12 @@ use crate::{
     surfaces::{
         defaults::stream_deck_capabilities,
         layout::{SurfaceCapabilities, SurfaceLayout},
-        managed::{ManagedNetworkSurface, NetworkSurfaceStatus},
+        managed::{Connection, ConnectionKind, ManagedSurface, SurfaceStatus},
     },
 };
+
+const NETWORK_DEVICES_VERSION: u8 = 2;
+const USB_DEVICES_VERSION: u8 = 3;
 
 #[derive(Deserialize)]
 struct DevicesDocument {
@@ -24,8 +27,10 @@ struct DevicesDocument {
 struct ConfiguredDevice {
     surface_id: SurfaceId,
     name: String,
-    host: String,
-    port: u16,
+    #[serde(default)]
+    connection_kind: ConnectionKind,
+    host: Option<String>,
+    port: Option<u16>,
     serial_number: Option<String>,
     model: String,
     #[serde(default)]
@@ -38,14 +43,45 @@ struct ConfiguredDevice {
     is_enabled: bool,
 }
 
-impl From<ConfiguredDevice> for ManagedNetworkSurface {
-    fn from(device: ConfiguredDevice) -> Self {
+impl TryFrom<ConfiguredDevice> for ManagedSurface {
+    type Error = anyhow::Error;
+
+    fn try_from(device: ConfiguredDevice) -> Result<Self> {
+        let connection = match (device.connection_kind, device.host, device.port) {
+            (ConnectionKind::Network, Some(host), Some(port)) => Connection::Network { host, port },
+            (ConnectionKind::Network, _, _) => anyhow::bail!(
+                "network device {} needs both a host and a port",
+                device.surface_id.0
+            ),
+            (ConnectionKind::Usb, None, None) => Connection::Usb,
+            (ConnectionKind::Usb, _, _) => anyhow::bail!(
+                "USB device {} must not have a host or a port, it is found by its serial number",
+                device.surface_id.0
+            ),
+        };
+        if connection == Connection::Usb
+            && device
+                .serial_number
+                .as_deref()
+                .is_none_or(|serial_number| serial_number.is_empty())
+        {
+            anyhow::bail!(
+                "USB device {} needs a serial_number, which is how it is told apart",
+                device.surface_id.0
+            );
+        }
+        // Nothing dials a USB deck: it is there once its hardware is found, so until then it is
+        // not, whatever it was doing when the daemon last ran.
+        let status = match (&connection, device.is_enabled) {
+            (Connection::Network { .. }, _) => SurfaceStatus::Connecting,
+            (Connection::Usb, true) => SurfaceStatus::Unavailable,
+            (Connection::Usb, false) => SurfaceStatus::Disabled,
+        };
         let model = model_by_name(&device.model);
-        Self {
+        Ok(Self {
             surface_id: device.surface_id,
             name: device.name,
-            host: device.host,
-            port: device.port,
+            connection,
             serial_number: device.serial_number,
             layout: device
                 .layout
@@ -60,9 +96,9 @@ impl From<ConfiguredDevice> for ManagedNetworkSurface {
             open_subpanels: Vec::new(),
             is_enabled: device.is_enabled,
             parent_surface_id: None,
-            status: NetworkSurfaceStatus::Connecting,
+            status,
             last_error: None,
-        }
+        })
     }
 }
 
@@ -76,8 +112,9 @@ struct PersistedDevicesDocument {
 pub struct PersistedDevice {
     pub surface_id: SurfaceId,
     pub name: String,
-    host: String,
-    port: u16,
+    connection_kind: Option<ConnectionKind>,
+    host: Option<String>,
+    port: Option<u16>,
     serial_number: Option<String>,
     model: String,
     layout: SurfaceLayout,
@@ -87,13 +124,18 @@ pub struct PersistedDevice {
     is_enabled: bool,
 }
 
-impl From<ManagedNetworkSurface> for PersistedDevice {
-    fn from(device: ManagedNetworkSurface) -> Self {
+impl From<ManagedSurface> for PersistedDevice {
+    fn from(device: ManagedSurface) -> Self {
+        let (connection_kind, host, port) = match device.connection {
+            Connection::Network { host, port } => (None, Some(host), Some(port)),
+            Connection::Usb => (Some(ConnectionKind::Usb), None, None),
+        };
         Self {
             surface_id: device.surface_id,
             name: device.name,
-            host: device.host,
-            port: device.port,
+            connection_kind,
+            host,
+            port,
             serial_number: device.serial_number,
             model: device.model,
             layout: device.layout,
@@ -123,18 +165,22 @@ impl PersistedDevice {
 
 #[derive(Deserialize)]
 struct LegacySurfacesDocument {
-    surfaces: Vec<ManagedNetworkSurface>,
+    surfaces: Vec<ConfiguredDevice>,
 }
 
-pub fn load(path: &Path) -> Result<Vec<ManagedNetworkSurface>> {
+pub fn load(path: &Path) -> Result<Vec<ManagedSurface>> {
     if !path.exists() {
         return load_legacy_surfaces(&path.with_file_name("surfaces.toml"));
     }
     let contents =
         fs::read_to_string(path).with_context(|| format!("unable to read {}", path.display()))?;
-    let config: DevicesDocument =
-        toml::from_str(&contents).with_context(|| format!("unable to parse {}", path.display()))?;
-    if !matches!(config.version, 1 | 2) {
+    parse(&contents).with_context(|| format!("unable to parse {}", path.display()))
+}
+
+/// Reads a `devices.toml` document of any version this build understands.
+pub fn parse(contents: &str) -> Result<Vec<ManagedSurface>> {
+    let config: DevicesDocument = toml::from_str(contents)?;
+    if !matches!(config.version, 1..=USB_DEVICES_VERSION) {
         anyhow::bail!(
             "unsupported device configuration version {}",
             config.version
@@ -147,14 +193,14 @@ pub fn load(path: &Path) -> Result<Vec<ManagedNetworkSurface>> {
             device.brightness
         );
     }
-    Ok(config
+    config
         .devices
         .into_iter()
-        .map(ManagedNetworkSurface::from)
-        .collect())
+        .map(ManagedSurface::try_from)
+        .collect()
 }
 
-fn load_legacy_surfaces(path: &Path) -> Result<Vec<ManagedNetworkSurface>> {
+fn load_legacy_surfaces(path: &Path) -> Result<Vec<ManagedSurface>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -164,20 +210,138 @@ fn load_legacy_surfaces(path: &Path) -> Result<Vec<ManagedNetworkSurface>> {
     let config: LegacySurfacesDocument =
         toml::from_str(&contents).with_context(|| format!("unable to parse {}", path.display()))?;
 
-    Ok(config.surfaces)
+    config
+        .surfaces
+        .into_iter()
+        .map(ManagedSurface::try_from)
+        .collect()
 }
 
-pub fn save(path: &Path, devices: Vec<ManagedNetworkSurface>) -> Result<()> {
+pub fn save(path: &Path, devices: Vec<ManagedSurface>) -> Result<()> {
     write_toml(path, &document(devices))
 }
 
-pub fn render(devices: Vec<ManagedNetworkSurface>) -> Result<String> {
+pub fn render(devices: Vec<ManagedSurface>) -> Result<String> {
     Ok(toml::to_string_pretty(&document(devices))?)
 }
 
-fn document(devices: Vec<ManagedNetworkSurface>) -> PersistedDevicesDocument {
+fn document(devices: Vec<ManagedSurface>) -> PersistedDevicesDocument {
+    let version = if devices
+        .iter()
+        .any(|device| device.connection == Connection::Usb)
+    {
+        USB_DEVICES_VERSION
+    } else {
+        NETWORK_DEVICES_VERSION
+    };
     PersistedDevicesDocument {
-        version: 2,
+        version,
         devices: devices.into_iter().map(PersistedDevice::from).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NETWORK_VERSION_TWO: &str = r#"
+version = 2
+
+[[devices]]
+surface_id = "studio"
+name = "Studio"
+host = "10.0.0.195"
+port = 5343
+model = "Stream Deck Studio"
+active_panel_id = "studio-panel-1"
+brightness = 70
+is_enabled = true
+"#;
+
+    const USB_VERSION_THREE: &str = r#"
+version = 3
+
+[[devices]]
+surface_id = "stream-deck-studio-2"
+name = "Stream Deck XL A00NA33330CRSJ"
+connection_kind = "usb"
+serial_number = "A00NA33330CRSJ"
+model = "Stream Deck XL"
+active_panel_id = "studio-panel-2"
+brightness = 40
+is_enabled = false
+"#;
+
+    #[test]
+    fn a_network_only_save_stays_readable_by_the_previous_daemon() {
+        let devices = parse(NETWORK_VERSION_TWO).expect("a version 2 document still loads");
+        assert_eq!(
+            devices[0].connection,
+            Connection::Network {
+                host: "10.0.0.195".to_string(),
+                port: 5343,
+            }
+        );
+        assert_eq!(devices[0].brightness, 70);
+
+        let saved = render(devices.clone()).expect("the devices render");
+        assert!(saved.starts_with("version = 2\n"), "{saved}");
+        assert!(!saved.contains("connection_kind"), "{saved}");
+        assert_eq!(parse(&saved).expect("the saved document loads"), devices);
+    }
+
+    #[test]
+    fn a_usb_device_keeps_its_serial_and_panel_and_stores_no_address() {
+        let devices = parse(USB_VERSION_THREE).expect("a USB device loads");
+        let deck = &devices[0];
+        assert_eq!(deck.connection, Connection::Usb);
+        assert_eq!(deck.serial_number.as_deref(), Some("A00NA33330CRSJ"));
+        assert_eq!(
+            deck.active_panel_id.as_ref().map(|id| id.0.as_str()),
+            Some("studio-panel-2")
+        );
+        assert_eq!(deck.status, SurfaceStatus::Disabled);
+
+        let saved = render(devices.clone()).expect("the devices render");
+        assert!(saved.starts_with("version = 3\n"), "{saved}");
+        assert!(saved.contains("connection_kind = \"usb\""), "{saved}");
+        assert!(!saved.contains("host ="), "{saved}");
+        assert!(!saved.contains("port ="), "{saved}");
+        assert_eq!(parse(&saved).expect("the saved document loads"), devices);
+
+        let nix = PersistedDevice::from(devices[0].clone())
+            .nix_settings()
+            .expect("a device exports to nix");
+        assert_eq!(
+            nix.get("connection_kind").and_then(toml::Value::as_str),
+            Some("usb")
+        );
+        assert!(!nix.contains_key("host") && !nix.contains_key("port"));
+        assert_eq!(
+            nix.get("enable").and_then(toml::Value::as_bool),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn a_device_that_contradicts_its_connection_kind_is_refused_by_name() {
+        let refused = |device: &str| {
+            parse(&format!("version = 3\n[[devices]]\nsurface_id = \"deck\"\nname = \"Deck\"\nmodel = \"Stream Deck XL\"\nis_enabled = true\n{device}"))
+                .expect_err("the document is refused")
+                .to_string()
+        };
+
+        assert!(
+            refused("connection_kind = \"usb\"\nhost = \"10.0.0.2\"\nserial_number = \"A\"\n")
+                .contains("USB device deck must not have a host or a port")
+        );
+        assert!(refused("connection_kind = \"usb\"\n").contains("needs a serial_number"));
+        assert!(refused("host = \"10.0.0.2\"\n").contains("needs both a host and a port"));
+    }
+
+    #[test]
+    fn a_document_from_a_future_version_is_refused() {
+        let error = parse("version = 4\ndevices = []\n").expect_err("version 4 is not known");
+        assert!(error.to_string().contains("version 4"));
     }
 }

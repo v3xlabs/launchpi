@@ -3,7 +3,7 @@ use std::{
     sync::{atomic::AtomicU64, Arc, Mutex, RwLock},
 };
 
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, Notify};
 use tracing::warn;
 
 use crate::{
@@ -17,14 +17,14 @@ use crate::{
         defaults::{default_device, repair_panel_assignments},
         keys::SurfaceKeyEvent,
         logs::SurfaceLogEntry,
-        managed::{DiscoveredNetworkSurface, ManagedNetworkSurface},
+        managed::{DiscoveredNetworkSurface, ManagedSurface},
     },
     variables::VariableStore,
 };
 
 pub struct SurfaceRegistry {
     pub(super) discovered: RwLock<HashMap<String, DiscoveredNetworkSurface>>,
-    pub(super) managed: RwLock<HashMap<String, ManagedNetworkSurface>>,
+    pub(super) managed: RwLock<HashMap<String, ManagedSurface>>,
     pub(super) panels: RwLock<HashMap<String, Panel>>,
     pub(super) active_connections: RwLock<HashMap<String, ActiveConnection>>,
     pub(super) key_states: RwLock<HashMap<(String, u8), bool>>,
@@ -39,6 +39,8 @@ pub struct SurfaceRegistry {
     pub(super) dial_positions: RwLock<HashMap<(String, u8), u8>>,
     pub(super) dial_presses: RwLock<HashMap<(String, u8), bool>>,
     pub(super) dock_children: RwLock<HashMap<String, Vec<String>>>,
+    /// Wakes the USB driver to look at the plugged-in decks again.
+    pub(super) usb_scan: Notify,
     /// The newest `SURFACE_LOG_CAPACITY` lines per surface, oldest first.
     pub(super) logs: RwLock<HashMap<String, VecDeque<SurfaceLogEntry>>>,
     pub(super) rendered: RenderLedger,
@@ -55,13 +57,14 @@ pub struct SurfaceRegistry {
 }
 
 impl SurfaceRegistry {
-    pub fn from_configuration(
-        mut devices: Vec<ManagedNetworkSurface>,
-        mut panels: Vec<Panel>,
-    ) -> Self {
+    pub fn from_configuration(mut devices: Vec<ManagedSurface>, mut panels: Vec<Panel>) -> Self {
         let default_panel_id = panels.first().map(|panel| panel.panel_id.clone());
-        let mut seen_endpoints = std::collections::HashSet::new();
-        devices.retain(|device| seen_endpoints.insert((device.host.clone(), device.port)));
+        let mut seen_identities = HashSet::new();
+        devices.retain(|device| {
+            device
+                .identity()
+                .is_none_or(|identity| seen_identities.insert(identity))
+        });
         if !devices.iter().any(|device| device.is_enabled) {
             devices.push(default_device(&devices, default_panel_id));
         }
@@ -108,6 +111,7 @@ impl SurfaceRegistry {
             dial_positions: RwLock::default(),
             dial_presses: RwLock::default(),
             dock_children: RwLock::default(),
+            usb_scan: Notify::new(),
             logs: RwLock::default(),
             rendered: RenderLedger::default(),
             variables: Arc::default(),
@@ -180,5 +184,16 @@ mod tests {
                 }),
             Some("Hello")
         );
+    }
+
+    #[test]
+    fn a_disabled_device_does_not_replace_the_default_studio() {
+        let mut disabled = default_device(&[], None);
+        disabled.is_enabled = false;
+        let registry = SurfaceRegistry::from_configuration(vec![disabled], vec![default_panel()]);
+
+        assert!(registry
+            .managed(&SurfaceId("stream-deck-studio-2".to_string()))
+            .is_some_and(|device| device.is_enabled));
     }
 }

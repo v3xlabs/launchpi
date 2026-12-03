@@ -45,3 +45,4 @@ async-std = { version = "1.13.0", features = ["attributes", "tokio1"] }
 poem = "3.1.5"
 poem-openapi = "5.1.4"
 futures = "0.3.31"
+async-hid = { version = "0.5.3", default-features = false, features = ["tokio"] }

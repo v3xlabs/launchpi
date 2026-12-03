@@ -5,7 +5,7 @@ use anyhow::Result;
 use crate::{
     config::{config_directory, runtime::RuntimeStatusStore, state_directory},
     panels::Panel,
-    surfaces::managed::{ManagedNetworkSurface, NetworkSurfaceStatus},
+    surfaces::managed::{ManagedSurface, SurfaceStatus},
 };
 
 pub struct Persistence {
@@ -16,7 +16,7 @@ pub struct Persistence {
 }
 
 impl Persistence {
-    pub async fn open() -> Result<(Self, Vec<ManagedNetworkSurface>, Vec<Panel>)> {
+    pub async fn open() -> Result<(Self, Vec<ManagedSurface>, Vec<Panel>)> {
         let config_directory = config_directory()?;
         let state_directory = state_directory()?;
         fs::create_dir_all(&config_directory)?;
@@ -43,7 +43,7 @@ impl Persistence {
 
     pub fn save_configuration(
         &self,
-        devices: Vec<ManagedNetworkSurface>,
+        devices: Vec<ManagedSurface>,
         panels: Vec<Panel>,
     ) -> Result<()> {
         let _write_lock = self.write_lock.lock().unwrap();
@@ -55,7 +55,7 @@ impl Persistence {
         crate::config::panels::render(vec![panel])
     }
 
-    pub fn render_device(&self, device: ManagedNetworkSurface) -> Result<String> {
+    pub fn render_device(&self, device: ManagedSurface) -> Result<String> {
         crate::config::devices::render(vec![device])
     }
 
@@ -63,7 +63,7 @@ impl Persistence {
     /// The sections are the same schema the daemon loads, so they can be split back apart verbatim.
     pub fn render_configuration(
         &self,
-        devices: Vec<ManagedNetworkSurface>,
+        devices: Vec<ManagedSurface>,
         panels: Vec<Panel>,
     ) -> Result<String> {
         let devices = crate::config::devices::render(devices)?;
@@ -76,7 +76,7 @@ impl Persistence {
     pub async fn record_status(
         &self,
         surface_id: String,
-        status: NetworkSurfaceStatus,
+        status: SurfaceStatus,
         last_error: Option<String>,
     ) -> Result<()> {
         self.runtime.record(surface_id, status, last_error).await

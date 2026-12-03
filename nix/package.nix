@@ -69,7 +69,7 @@ rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "Multi-functional MIDI controller platform for Novation Launchpads";
+    description = "Control surface daemon for Novation Launchpads and Elgato Stream Decks";
     homepage = "https://github.com/v3xlabs/launchpi";
     mainProgram = "launchpi";
     platforms = lib.platforms.linux;

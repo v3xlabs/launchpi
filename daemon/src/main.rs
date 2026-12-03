@@ -53,14 +53,21 @@ async fn main() {
 
     surfaces::input::start_hold_expiry(state.surfaces.clone());
 
+    // USB decks are not dialled: the USB driver below finds their hardware, so only the network
+    // devices get a connection of their own here.
     for surface in state
         .surfaces
         .managed_surfaces()
         .into_iter()
-        .filter(|surface| surface.is_enabled)
+        .filter(|surface| {
+            surface.is_enabled
+                && surface.connection.kind() == surfaces::managed::ConnectionKind::Network
+        })
     {
         drivers::streamdeck::studio::start_connection_monitor(state.clone(), surface);
     }
+
+    drivers::streamdeck::usb::start(state.clone());
 
     if config::device_discovery_enabled() {
         if let Err(error) = drivers::streamdeck::studio::start_discovery(state.clone()) {

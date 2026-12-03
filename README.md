@@ -10,6 +10,14 @@ Open-source multi-functional midi controller platform for the novation launchpad
 - Streamdeck Network Dock
 - Streamdeck XL
 
+## Stream Deck over USB
+
+Plug in a Stream Deck XL, Original V2 or Mk.2.
+Launchpi finds it at startup or when you connect it, without a manual entry.
+The NixOS service grants its group access to these devices by default.
+On other Linux installations, grant the daemon's user read and write access to the matching `hidraw` nodes.
+See [device configuration](docs/configuration.md#devicestoml).
+
 ## Instalation
 
 ### Nix

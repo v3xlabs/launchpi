@@ -109,11 +109,12 @@ export type Panel = {
   controls: Control[];
   dials: PanelDial[];
 };
+type Connection
+  = | { connection_kind: "network"; host: string; port: number; }
+    | { connection_kind: "usb"; host?: null; port?: null; };
 export type Device = {
   surface_id: string;
   name: string;
-  host: string;
-  port: number;
   serial_number: string | null;
   model: string;
   layout: unknown;
@@ -127,7 +128,7 @@ export type Device = {
   parent_surface_id: string | null;
   status: DeviceStatus;
   last_error: string | null;
-};
+} & Connection;
 export type SurfacePresentation = {
   columns: number;
   rows: number;
@@ -136,11 +137,9 @@ export type SurfacePresentation = {
 export type DiscoveredDevice = {
   discovery_id: string;
   name: string;
-  host: string;
-  port: number;
   serial_number: string | null;
   model: string;
-};
+} & Connection;
 export type KeyEvent = { surface_id: string; key_index: number; is_pressed: boolean; };
 /** Where a dial currently stands on a connected device, as a percentage of its ring. */
 export type DialState = { surface_id: string; dial_index: number; level: number; };
@@ -273,12 +272,15 @@ const isPanel = (value: unknown): value is Panel =>
   && Array.isArray(value.controls)
   && value.controls.every(isControl)
   && (value.dials === undefined || (Array.isArray(value.dials) && value.dials.every(isPanelDial)));
+const isConnection = (value: Record<string, unknown>): boolean =>
+  (value.connection_kind === "usb"
+    ? (value.host ?? null) === null && (value.port ?? null) === null
+    : value.connection_kind === "network" && isString(value.host) && isNumber(value.port));
 const isDevice = (value: unknown): value is Device =>
   isRecord(value)
   && isString(value.surface_id)
   && isString(value.name)
-  && isString(value.host)
-  && isNumber(value.port)
+  && isConnection(value)
   && isOptionalString(value.serial_number)
   && isString(value.model)
   && isCapabilities(value.capabilities)
@@ -295,8 +297,7 @@ const isDiscoveredDevice = (value: unknown): value is DiscoveredDevice =>
   isRecord(value)
   && isString(value.discovery_id)
   && isString(value.name)
-  && isString(value.host)
-  && isNumber(value.port)
+  && isConnection(value)
   && isOptionalString(value.serial_number)
   && isString(value.model);
 const isKeyEvent = (value: unknown): value is KeyEvent =>

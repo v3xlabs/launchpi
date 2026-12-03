@@ -13,7 +13,7 @@ use crate::{
     plugins::engine::PluginEngine,
     surfaces::{
         defaults::default_panel,
-        managed::{ManagedNetworkSurface, NetworkSurfaceStatus},
+        managed::{ManagedSurface, SurfaceStatus},
         registry::SurfaceRegistry,
     },
 };
@@ -72,7 +72,7 @@ impl AppState {
     }
 
     /// Child devices are discovered behind a dock on every connect, so they are never persisted.
-    fn root_devices(surfaces: &SurfaceRegistry) -> Vec<ManagedNetworkSurface> {
+    fn root_devices(surfaces: &SurfaceRegistry) -> Vec<ManagedSurface> {
         surfaces
             .managed_surfaces()
             .into_iter()
@@ -160,7 +160,7 @@ impl AppState {
     pub fn update_status(
         &self,
         surface_id: &SurfaceId,
-        status: NetworkSurfaceStatus,
+        status: SurfaceStatus,
         last_error: Option<String>,
     ) {
         self.surfaces
