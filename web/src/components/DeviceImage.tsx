@@ -3,10 +3,15 @@ import { Component, Show } from "solid-js";
 // Product renders live in web/public/images/devices/webp as <slug>-{200,400,full}.webp.
 const slugMatchers: Array<{ pattern: RegExp; slug: string; }> = [
   { pattern: /dock/i, slug: "sd-network-dock" },
-  { pattern: /launchpad\s*pro/i, slug: "launchpad-pro-mk3" },
-  { pattern: /launchpad\s*mini.*mk\.?1/i, slug: "launchpad-mini-mk1" },
-  { pattern: /launchpad\s*mini/i, slug: "launchpad-mini-mk3" },
+  { pattern: /launchpad\s*pro\s*mk\.?3/i, slug: "launchpad-pro-mk3" },
+  { pattern: /launchpad\s*pro/i, slug: "launchpad-pro" },
+  { pattern: /launchpad\s*mini\s*mk\.?3/i, slug: "launchpad-mini-mk3" },
+  // Mini Mk1 and Mk2 share one body.
+  { pattern: /launchpad\s*mini/i, slug: "launchpad-mini-mk1" },
   { pattern: /launchpad\s*x/i, slug: "launchpad-x" },
+  { pattern: /launchpad\s*mk\.?2/i, slug: "launchpad-mk2" },
+  { pattern: /launchpad\s*s\b/i, slug: "launchpad-s" },
+  { pattern: /launchpad/i, slug: "launchpad-mk1" },
   { pattern: /studio/i, slug: "sd-studio" },
   { pattern: /\bxl\b/i, slug: "sd-xl" },
   { pattern: /plus/i, slug: "sd-plus" },

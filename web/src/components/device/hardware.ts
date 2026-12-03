@@ -1,4 +1,12 @@
 import { Device, deviceGridLayout } from "../../api/inventory";
+import {
+  launchpadMini,
+  launchpadMk1,
+  launchpadMk2,
+  launchpadPro,
+  launchpadS,
+} from "./launchpads";
+import { launchpadMiniMk3, launchpadProMk3, launchpadX } from "./launchpadsMk3";
 
 /*
  * Stream Deck models drawn to scale, in millimetres from the top-left corner of the device (the
@@ -35,7 +43,8 @@ export type RackEars = {
   slotHeightMm: number;
 };
 
-export type Hardware = {
+export type DeckHardware = {
+  kind: "deck";
   widthMm: number;
   heightMm: number;
   /** The front plate. On a rack device it sits between the ears; otherwise it is the whole body. */
@@ -52,6 +61,118 @@ export type Hardware = {
   knobMm: number;
 };
 
+export type Hardware = DeckHardware | LaunchpadHardware;
+
+/** How a key shows its LED colour. */
+export type LedLook
+  = | "pad"
+    /** A round cap lit across its whole face, with a dark legend. */
+    | "face"
+    /** A dark round cap inside a lit ring. */
+    | "ring"
+    /** A dark square cap that glows at its rim. */
+    | "rim"
+    /** A button without an LED. */
+    | "none";
+
+export type Legend
+  = | { kind: "none"; }
+    /** The Pro Mk3's track buttons print a short bar. */
+    | { kind: "bar"; }
+    | {
+      kind: "text";
+      text: string;
+      sub: string;
+      /** A printed colour other than the cap's own, such as the Pro Mk3's green play triangle. */
+      color: string | null;
+      /** Arrows and circles are printed larger than a letter of the same font size. */
+      glyphScale: number;
+      /** Where the legend and the sub-legend sit, as a fraction of the cap height. */
+      textAt: number;
+      subAt: number;
+    };
+
+export type Corner = "top_start" | "top_end" | "bottom_start" | "bottom_end";
+
+export type LaunchpadKey = {
+  /** The key's cell in the device layout; its key index is `row * columns + column`. */
+  column: number;
+  row: number;
+  centreXMm: number;
+  centreYMm: number;
+  widthMm: number;
+  heightMm: number;
+  radiusMm: number;
+  look: LedLook;
+  legend: Legend;
+  /** The four centre pads lose the corner that faces the middle of the grid. */
+  chamfer: { corner: Corner; legMm: number; } | null;
+};
+
+/** Print on the top face. Words carry the ink box measured on the photo, so any font lands on it. */
+export type DeviceMark
+  = | { kind: "word"; text: string; leftMm: number; rightMm: number; topMm: number; baselineMm: number; color: string; weight: number; }
+    | {
+      kind: "text";
+      text: string;
+      xMm: number;
+      yMm: number;
+      sizeMm: number;
+      color: string;
+      weight: number;
+      anchor: "middle" | "start";
+      /** `central` centres the lines on `yMm`; `alphabetic` puts the baseline there. */
+      baseline: "central" | "alphabetic";
+    }
+    | {
+      kind: "rect";
+      leftMm: number;
+      topMm: number;
+      rightMm: number;
+      bottomMm: number;
+      fill: string | null;
+      stroke: string | null;
+      strokeMm: number;
+      radiusMm: number;
+    }
+    | { kind: "line"; x1Mm: number; y1Mm: number; x2Mm: number; y2Mm: number; color: string; widthMm: number; }
+    | { kind: "path"; d: string; stroke: string; strokeMm: number; }
+    | {
+      kind: "box";
+      centreXMm: number;
+      centreYMm: number;
+      widthMm: number;
+      heightMm: number;
+      fill: string;
+      text: string;
+      sizeMm: number;
+      color: string;
+    }
+    | { kind: "novation_logo"; centreXMm: number; centreYMm: number; sizeMm: number; }
+    /** The logo LED of the X family: a dark cell with the logo in it. */
+    | { kind: "logo_cell"; centreXMm: number; centreYMm: number; sizeMm: number; logoXMm: number; logoYMm: number; logoMm: number; }
+    /** The diamond between the four centre pads; on the Mk2 and Pro it is a small logo. */
+    | { kind: "centre_diamond"; centreXMm: number; centreYMm: number; sizeMm: number; isLogo: boolean; };
+
+export type LaunchpadHardware = {
+  kind: "launchpad";
+  widthMm: number;
+  heightMm: number;
+  radiusMm: number;
+  plateTop: string;
+  plateBottom: string;
+  /** Red and green LEDs show 16 mixes of the two; RGB LEDs show the colour. */
+  led: "red_green" | "rgb";
+  columns: number;
+  rows: number;
+  padMm: number;
+  subLegendMm: number;
+  keys: LaunchpadKey[];
+  /** Lines printed under the keys, such as the one joining the Mk1's arrow buttons. */
+  marksUnder: DeviceMark[];
+  marks: DeviceMark[];
+};
+
 /*
  * Studio. Rack size: EIA-310, a 19 inch 1U faceplate is 482.6 by 44.45 mm and its holes sit 8.75 mm
  * from each end at 6.35 and 38.1 mm. Plate: 447 mm wide (Elgato's product page compare table), 1U
@@ -63,7 +184,8 @@ const studioPlateTopMm = (44.45 - 43.7) / 2;
 const studioInsetHeightMm = 38.2;
 const studioInsetTopMm = studioPlateTopMm + (43.7 - studioInsetHeightMm) / 2;
 
-const streamDeckStudio: Hardware = {
+const streamDeckStudio: DeckHardware = {
+  kind: "deck",
   widthMm: 482.6,
   heightMm: 44.45,
   plate: { xMm: studioEarMm, yMm: studioPlateTopMm, widthMm: 447, heightMm: 43.7 },
@@ -113,7 +235,8 @@ const streamDeckStudio: Hardware = {
  * XL. Body: 182 by 112 mm, Elgato's XL technical specifications. Keys: measured on Elgato's only
  * straight-on XL render (ATF-06), scaled by the 182 mm body width.
  */
-const streamDeckXl: Hardware = {
+const streamDeckXl: DeckHardware = {
+  kind: "deck",
   widthMm: 182,
   heightMm: 112,
   plate: { xMm: 0, yMm: 0, widthMm: 182, heightMm: 112 },
@@ -148,12 +271,21 @@ const streamDeckXl: Hardware = {
 const hardwareByModel: Partial<Record<string, Hardware>> = {
   "Stream Deck Studio": streamDeckStudio,
   "Stream Deck XL": streamDeckXl,
+  "Launchpad": launchpadMk1,
+  "Launchpad S": launchpadS,
+  "Launchpad Mini Mk1": launchpadMini,
+  "Launchpad Mini Mk2": launchpadMini,
+  "Launchpad Mk2": launchpadMk2,
+  "Launchpad Pro": launchpadPro,
+  "Launchpad X": launchpadX,
+  "Launchpad Mini Mk3": launchpadMiniMk3,
+  "Launchpad Pro Mk3": launchpadProMk3,
 };
 
 // Models without measurements get XL keys on a plain body sized to their grid.
 const plainMarginMm = 15.25;
 
-const plainHardware = (columns: number, rows: number): Hardware => {
+const plainHardware = (columns: number, rows: number): DeckHardware => {
   const keys = { ...streamDeckXl.keys, columns, rows, firstCentreXMm: plainMarginMm + 8, firstCentreYMm: plainMarginMm + 8 };
   const widthMm = 2 * plainMarginMm + (columns - 1) * keys.pitchXMm + keys.capWidthMm;
   const heightMm = 2 * plainMarginMm + (rows - 1) * keys.pitchYMm + keys.capHeightMm;
@@ -174,8 +306,9 @@ export const hardwareFor = (device: Device): Hardware | null => {
   if (layout === null) return null;
 
   const known = hardwareByModel[device.model];
+  const knownGrid = known?.kind === "deck" ? known.keys : known;
 
-  if (known !== undefined && known.keys.columns === layout.columns && known.keys.rows === layout.rows) return known;
+  if (known !== undefined && knownGrid?.columns === layout.columns && knownGrid.rows === layout.rows) return known;
 
   return plainHardware(layout.columns, layout.rows);
 };

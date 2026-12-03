@@ -1,24 +1,25 @@
-import { Component, JSX, Show } from "solid-js";
+import { Component, JSX } from "solid-js";
 
-import { Control } from "../../api/inventory";
-import { KeyImage } from "../KeyImage";
+import { LedLook } from "./hardware";
 
 type KeyCapProperties = {
   label: string;
-  control: Control | undefined;
   isPressed: boolean;
   isDimmed: boolean;
   isDisabled: boolean;
+  /** An LED key's look and whether it is lit; a screen key has neither. */
+  led?: { look: LedLook; isLit: boolean; };
   style: JSX.CSSProperties;
   capStyle: JSX.CSSProperties;
   onPress: (isPressed: boolean) => void;
+  children: JSX.Element;
 };
 
 const isPressKey = (event: KeyboardEvent) => event.key === " " || event.key === "Enter";
 
 /**
- * One key: a dark well and the cap inside it. The screen sits behind a clear cap, so the rendered
- * image fills the whole cap face and the cap's corners clip it.
+ * One key: a dark well and the cap inside it. A screen sits behind a clear cap, so the rendered
+ * image fills the whole cap face and the cap's corners clip it. An LED key lights its cap instead.
  */
 export const KeyCap: Component<KeyCapProperties> = properties => (
   <button
@@ -29,6 +30,8 @@ export const KeyCap: Component<KeyCapProperties> = properties => (
     aria-pressed={properties.isPressed}
     disabled={properties.isDisabled}
     data-pressed={properties.isPressed ? "" : undefined}
+    data-look={properties.led?.look}
+    data-lit={properties.led?.isLit ? "" : undefined}
     onPointerDown={(event) => {
       if (event.button !== 0) return;
 
@@ -50,9 +53,7 @@ export const KeyCap: Component<KeyCapProperties> = properties => (
     onBlur={() => properties.onPress(false)}
   >
     <span class="device-cap" style={properties.capStyle} data-dimmed={properties.isDimmed ? "" : undefined}>
-      <Show when={properties.control}>
-        {control => <KeyImage control={control()} isPressed={properties.isPressed} />}
-      </Show>
+      {properties.children}
     </span>
   </button>
 );
