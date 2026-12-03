@@ -3,6 +3,7 @@ import { FiAlertCircle, FiChevronRight, FiHardDrive, FiPlus } from "solid-icons/
 import { Component, createEffect, createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js";
 
 import {
+  connectionKindLabels,
   Device,
   deviceGridLayout,
   DiscoveredDevice,
@@ -66,10 +67,8 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
         meta={(
           <>
             <StatusLabel status={properties.device.status} />
-            <Show when={properties.device.connection_kind === "network"}>
-              <MetaSeparator />
-              <span class="tabular-nums">{`${properties.device.host}:${properties.device.port}`}</span>
-            </Show>
+            <MetaSeparator />
+            <span>{connectionKindLabels[properties.device.connection_kind]}</span>
             <Show when={parent()}>
               {entry => (
                 <>

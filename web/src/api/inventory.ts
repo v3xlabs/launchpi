@@ -109,6 +109,7 @@ export type Panel = {
   controls: Control[];
   dials: PanelDial[];
 };
+export const connectionKindLabels = { usb: "USB", network: "Network" } as const;
 type Connection
   = | { connection_kind: "network"; host: string; port: number; }
     | { connection_kind: "usb"; host?: null; port?: null; };

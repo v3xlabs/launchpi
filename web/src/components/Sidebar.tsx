@@ -2,7 +2,7 @@ import { Link } from "@tanstack/solid-router";
 import { FiBox, FiGrid, FiHardDrive, FiMoon, FiSliders, FiSun } from "solid-icons/fi";
 import { Component, createEffect, createSignal, For, JSX, Match, Show, Switch } from "solid-js";
 
-import { Device, displayName } from "../api/inventory";
+import { connectionKindLabels, Device, displayName } from "../api/inventory";
 import { useInventory } from "../context/InventoryContext";
 import { deviceTree } from "../utils/deviceTree";
 import { ChangesPopover } from "./ChangesPopover";
@@ -75,6 +75,9 @@ const NavItem: Component<NavItemProperties> = properties => (
 const TreeItem: Component<{ device: Device; }> = properties => (
   <Link to="/devices/$surfaceId" params={{ surfaceId: properties.device.surface_id }} class="tree-item">
     <span class="min-w-0 flex-1 truncate">{displayName(properties.device.name)}</span>
+    <span class="shrink-0 text-xs text-muted">
+      {connectionKindLabels[properties.device.connection_kind]}
+    </span>
     <StatusDot status={properties.device.status} />
   </Link>
 );
