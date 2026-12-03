@@ -149,6 +149,7 @@ impl LegacyState {
                 anchor: self.content_layout.text_anchor,
                 font_family: None,
                 font_size: None,
+                size_role: None,
             });
         }
         if let Some(progress) = self.progress {
@@ -430,6 +431,7 @@ scale_percent = 32
                     anchor: Anchor9::BottomCenter,
                     font_family: None,
                     font_size: None,
+                    size_role: None,
                 },
                 Layer::Bar {
                     value: 3.into(),

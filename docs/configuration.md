@@ -38,10 +38,14 @@ Writes are atomic: the daemon writes `<name>.toml.tmp` and renames.
 
 ## Fonts
 
-Launchpi resolves text fonts through the host Fontconfig installation. It does
-not bundle a font. A panel can set `font_family` as its default; a text layer
-can set its own `font_family` to override that default. An omitted value uses
-the system `sans-serif` family.
+Launchpi bundles DejaVu Sans and its licence and registers the font before rendering.
+Text without a `font_family` uses DejaVu Sans, including on a host with no installed fonts.
+A panel can set `font_family` as its default, and a text layer can override the panel family.
+Other families must be installed on the host.
+The daemon embeds the font and writes it under `fonts/DejaVuSans.ttf` in its cache directory before registration.
+A copied binary does not need its source checkout.
+If caching or registration fails, the daemon logs a warning and continues with the host fonts.
+The Nix package installs the font licence with the daemon.
 
 ```toml
 [[panels]]
@@ -51,10 +55,18 @@ font_family = "Inter"
 kind = "text"
 text = "Kitchen"
 font_family = "JetBrains Mono"
+size_role = "label"
 ```
 
 On NixOS, install font packages and enable Fontconfig with
 `fonts.fontconfig.enable = true`.
+
+A text layer can select `size_role = "caption"` for 14 px, `"label"` for 18 px, `"value"` for 24 px, or `"auto"` to fit the available space.
+Omitting `size_role` keeps automatic fitting.
+An explicit `font_size` overrides every size role, including `auto`.
+The web editor exposes both the named size and the pixel size override.
+The NixOS layer module accepts the same `size_role` values, with `null` keeping automatic fitting.
+`GET /api/fonts` includes the bundled family.
 
 ## devices.toml
 

@@ -64,6 +64,10 @@
         type = types.nullOr (types.ints.between 1 255);
         default = null;
       };
+      size_role = lib.mkOption {
+        type = types.nullOr (types.enum ["caption" "label" "value" "auto"]);
+        default = null;
+      };
       value = lib.mkOption {type = types.nullOr types.anything; default = null;};
       maximum = lib.mkOption {type = types.nullOr types.anything; default = null;};
       edge = lib.mkOption {

@@ -6,6 +6,7 @@ mod bindings;
 mod config;
 mod drivers;
 mod events;
+mod fonts;
 mod identifiers;
 mod panels;
 mod plugins;
@@ -37,6 +38,10 @@ async fn main() {
     let level = install_tracing();
 
     info!(%level, "Starting daemon");
+
+    if let Err(error) = fonts::register_bundled() {
+        warn!(%error, "unable to register bundled font; using host fonts");
+    }
 
     let state = match state::AppState::load().await {
         Ok(state) => state,

@@ -34,6 +34,7 @@ export type Fit = "cover" | "contain";
 export type Edge = "top" | "bottom" | "start" | "end";
 /** A number written out, or a `$(...)` string that reads one from a value. */
 export type ValueBinding = number | string;
+export type TextSizeRole = "caption" | "label" | "value" | "auto";
 /** A key's face, drawn in array order: index 0 first, later entries on top. */
 export type Layer
   = | { kind: "fill"; color: ColorBinding; }
@@ -45,7 +46,7 @@ export type Layer
       scale_percent: number;
       tint: ColorBinding | null;
     }
-    | { kind: "text"; text: string; color: ColorBinding; anchor: Anchor9; font_family?: string; font_size?: number; }
+    | { kind: "text"; text: string; color: ColorBinding; anchor: Anchor9; font_family?: string; font_size?: number; size_role?: TextSizeRole; }
     | {
       kind: "bar";
       value: ValueBinding;
@@ -227,7 +228,10 @@ const isLayer = (value: unknown): value is Layer => {
       return isString(value.image) && isString(value.anchor) && isNumber(value.scale_percent);
     }
     case "text": {
-      return isString(value.text) && isBoundColor(value.color) && isString(value.anchor) && (value.font_size === undefined || isNumber(value.font_size));
+      return isString(value.text) && isBoundColor(value.color) && isString(value.anchor)
+        && (value.font_size === undefined || isNumber(value.font_size))
+        && (value.size_role === undefined
+          || (isString(value.size_role) && ["caption", "label", "value", "auto"].includes(value.size_role)));
     }
     case "bar": {
       return isBoundColor(value.color) && isNumber(value.thickness);

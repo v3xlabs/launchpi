@@ -30,6 +30,7 @@ impl RenderedState {
                     anchor: Anchor9::Center,
                     font_family: None,
                     font_size: None,
+                    size_role: None,
                 },
             ],
             is_pressed,
@@ -57,6 +58,7 @@ impl RenderedState {
                     anchor: Anchor9::BottomCenter,
                     font_family: None,
                     font_size: None,
+                    size_role: None,
                 },
             ],
             is_pressed: false,
@@ -91,6 +93,8 @@ pub enum Layer {
         font_family: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         font_size: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size_role: Option<TextSizeRole>,
     },
     Bar {
         value: ValueBinding,
@@ -106,6 +110,26 @@ pub enum Layer {
         #[serde(default = "default_border_width")]
         width: u8,
     },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextSizeRole {
+    Caption,
+    Label,
+    Value,
+    Auto,
+}
+
+impl TextSizeRole {
+    pub fn pixels(self) -> Option<u8> {
+        match self {
+            Self::Caption => Some(14),
+            Self::Label => Some(18),
+            Self::Value => Some(24),
+            Self::Auto => None,
+        }
+    }
 }
 
 /// `Cover` crops the picture to fill its square; `Contain` fits the whole picture inside it.
@@ -348,6 +372,7 @@ image = "$(mpris.default:art_url)"
                     anchor: Anchor9::BottomCenter,
                     font_family: None,
                     font_size: None,
+                    size_role: Some(TextSizeRole::Caption),
                 },
                 Layer::Bar {
                     value: ValueBinding::Reference("$(mpris.default:position)".to_string()),

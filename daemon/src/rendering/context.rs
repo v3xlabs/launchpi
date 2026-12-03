@@ -3,7 +3,8 @@ use crate::{
     panels::{
         control::Control,
         rendered_state::{
-            ColorBinding, Layer, RenderedState, ResolvedLayer, RgbaColor, ValueBinding,
+            ColorBinding, Layer, RenderedState, ResolvedLayer, RgbaColor, TextSizeRole,
+            ValueBinding,
         },
     },
     variables::{template, VariableStore},
@@ -156,6 +157,7 @@ impl<'a> RenderContext<'a> {
                 anchor,
                 font_family,
                 font_size,
+                size_role,
             } => {
                 let text = self.interpolate(text);
 
@@ -168,9 +170,9 @@ impl<'a> RenderContext<'a> {
                     font_family: font_family
                         .as_deref()
                         .or(panel_font_family)
-                        .unwrap_or("sans-serif")
+                        .unwrap_or(crate::fonts::DEFAULT_FAMILY)
                         .to_string(),
-                    font_size: *font_size,
+                    font_size: font_size.or_else(|| size_role.and_then(TextSizeRole::pixels)),
                 })
             }
             Layer::Bar {
@@ -273,6 +275,7 @@ mod tests {
             anchor: Anchor9::Center,
             font_family: None,
             font_size: None,
+            size_role: None,
         }
     }
 
@@ -297,16 +300,10 @@ mod tests {
             &control(vec![text("$(mpris.default:title)", white())]),
             false,
         );
-        assert_eq!(
-            only(resolved),
-            Some(ResolvedLayer::Text {
-                text: "Blue Monday".to_string(),
-                color: RgbaColor::opaque(255, 255, 255),
-                anchor: Anchor9::Center,
-                font_family: "sans-serif".to_string(),
-                font_size: None,
-            })
-        );
+        let Some(ResolvedLayer::Text { text, .. }) = only(resolved) else {
+            panic!("expected resolved text");
+        };
+        assert_eq!(text, "Blue Monday");
     }
 
     #[test]
@@ -335,6 +332,57 @@ mod tests {
                 font_size: Some(24),
             })
         );
+    }
+
+    #[test]
+    fn named_text_sizes_keep_explicit_pixel_overrides() {
+        let variables = VariableStore::default();
+        let context = RenderContext::new(&variables);
+        for (role, expected) in [
+            (Some(TextSizeRole::Caption), Some(14)),
+            (Some(TextSizeRole::Label), Some(18)),
+            (Some(TextSizeRole::Value), Some(24)),
+            (Some(TextSizeRole::Auto), None),
+            (None, None),
+        ] {
+            for explicit in [None, Some(21)] {
+                let mut layer = text("Kitchen", white());
+                let Layer::Text {
+                    font_size,
+                    size_role,
+                    ..
+                } = &mut layer
+                else {
+                    unreachable!();
+                };
+                *font_size = explicit;
+                *size_role = role;
+                let Some(ResolvedLayer::Text { font_size, .. }) =
+                    only(context.resolve(&control(vec![layer]), false))
+                else {
+                    panic!("expected resolved text");
+                };
+                assert_eq!(font_size, explicit.or(expected), "{role:?}, {explicit:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn text_uses_panel_family_before_bundled_family() {
+        let variables = VariableStore::default();
+        let context = RenderContext::new(&variables);
+        let control = control(vec![text("Kitchen", white())]);
+        for (panel_family, expected) in [
+            (None, crate::fonts::DEFAULT_FAMILY),
+            (Some("Panel Font"), "Panel Font"),
+        ] {
+            let Some(ResolvedLayer::Text { font_family, .. }) =
+                only(context.resolve_with_font(&control, false, panel_family))
+            else {
+                panic!("expected resolved text");
+            };
+            assert_eq!(font_family, expected);
+        }
     }
 
     #[test]
@@ -425,16 +473,11 @@ mod tests {
             )]),
             false,
         );
-        assert_eq!(
-            only(resolved),
-            Some(ResolvedLayer::Text {
-                text: "Play".to_string(),
-                color: UNRESOLVED_CONTENT_COLOR,
-                anchor: Anchor9::Center,
-                font_family: "sans-serif".to_string(),
-                font_size: None,
-            })
-        );
+        let Some(ResolvedLayer::Text { text, color, .. }) = only(resolved) else {
+            panic!("expected resolved text");
+        };
+        assert_eq!(text, "Play");
+        assert_eq!(color, UNRESOLVED_CONTENT_COLOR);
     }
 
     #[test]

@@ -232,6 +232,7 @@ fn face(entity_id: &str, text: String, icon: String, reports_state: bool) -> Vec
             anchor: Anchor9::BottomCenter,
             font_family: None,
             font_size: None,
+            size_role: None,
         },
     ];
     if reports_state {

@@ -2,7 +2,7 @@ import * as DropdownMenu from "@kobalte/core/dropdown-menu";
 import { FiArrowDown, FiArrowUp, FiChevronDown, FiPlus, FiTrash2 } from "solid-icons/fi";
 import { Component, createSignal, For, Match, Show, Switch } from "solid-js";
 
-import { Anchor9, ColorBinding, Edge, Fit, Layer, LayerKind, ValueBinding } from "../api/inventory";
+import { Anchor9, ColorBinding, Edge, Fit, Layer, LayerKind, TextSizeRole, ValueBinding } from "../api/inventory";
 import { isReference, newLayer } from "../utils/rendered";
 import { ColorField, FontFamilyField, NumberField, SelectField } from "./fields";
 import { IconPicker } from "./IconPicker";
@@ -63,6 +63,13 @@ const fitOptions: Array<{ value: Fit; label: string; }> = [
 const edgeOptions: Array<{ value: Edge; label: string; }> = [
   { value: "bottom", label: "Bottom" }, { value: "top", label: "Top" },
   { value: "start", label: "Left" }, { value: "end", label: "Right" },
+];
+
+const textSizeOptions: Array<{ value: TextSizeRole; label: string; }> = [
+  { value: "caption", label: "Caption, 14 px" },
+  { value: "label", label: "Label, 18 px" },
+  { value: "value", label: "Value, 24 px" },
+  { value: "auto", label: "Auto" },
 ];
 
 const kinds: Array<{ kind: LayerKind; label: string; }> = [
@@ -200,10 +207,21 @@ const LayerFields: Component<{
                   if (layer.kind === "text") layer.font_family = value.trim() || undefined;
                 })}
             />
+            <SelectField
+              label="Text size"
+              value={text().size_role ?? "auto"}
+              options={textSizeOptions}
+              onChange={value =>
+                properties.onMutate((layer) => {
+                  const sizeRole = textSizeOptions.find(option => option.value === value)?.value;
+
+                  if (layer.kind === "text") layer.size_role = sizeRole;
+                })}
+            />
             <NumberField
-              label="Font size"
+              label="Font size override"
               value={text().font_size ?? null}
-              placeholder="Auto"
+              placeholder="Use text size"
               onChange={value =>
                 properties.onMutate((layer) => {
                   if (layer.kind !== "text") return;

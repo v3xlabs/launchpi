@@ -130,6 +130,7 @@ fn references_of_state(state: &RenderedState) -> Vec<VariableRef> {
                 anchor: _,
                 font_family: _,
                 font_size: _,
+                size_role: _,
             } => {
                 found.extend(template::references(text));
                 extend_from_color(&mut found, color);
@@ -186,6 +187,7 @@ mod tests {
                             anchor: Anchor9::Center,
                             font_family: None,
                             font_size: None,
+                            size_role: None,
                         }]
                     })
                     .unwrap_or_default(),
@@ -298,6 +300,7 @@ mod tests {
                 anchor: Anchor9::Center,
                 font_family: None,
                 font_size: None,
+                size_role: None,
             },
         ];
         let index = DependencyIndex::build(&[(surface(), panel(vec![keyed]))]);

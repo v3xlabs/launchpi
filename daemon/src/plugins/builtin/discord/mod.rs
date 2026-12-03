@@ -332,6 +332,7 @@ fn presets(settings: &DiscordConfig) -> Vec<Preset> {
                             anchor: Anchor9::BottomStart,
                             font_family: None,
                             font_size: None,
+                            size_role: None,
                         },
                         Layer::Image {
                             image: AssetId(format!("$(self:channel_members_{index}_status_icon)")),
@@ -1103,6 +1104,7 @@ mod tests {
             anchor: Anchor9::BottomStart,
             font_family: None,
             font_size: None,
+            size_role: None,
         }));
         assert!(layers.contains(&Layer::Border {
             color: ColorBinding::Reference("$(self:channel_members_1_status_color)".to_string()),

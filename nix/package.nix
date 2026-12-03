@@ -64,6 +64,7 @@ rustPlatform.buildRustPackage {
   installPhase = ''
     runHook preInstall
     install -Dm755 daemon/target/release/launchpi $out/bin/launchpi
+    install -Dm644 daemon/assets/fonts/LICENSE $out/share/licenses/launchpi/DejaVuSans-LICENSE
     runHook postInstall
   '';
 

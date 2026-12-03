@@ -73,7 +73,7 @@ const PanelSettings: Component<{
       <FontFamilyField
         label="Font family"
         value={properties.panel.font_family ?? ""}
-        placeholder="System sans-serif"
+        placeholder="DejaVu Sans"
         onChange={value =>
           properties.onMutate((panel) => {
             panel.font_family = value.trim() || undefined;

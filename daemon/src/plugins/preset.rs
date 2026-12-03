@@ -123,6 +123,7 @@ fn substitute_in_state(state: &mut RenderedState, integration_id: &IntegrationId
                 anchor: _,
                 font_family: _,
                 font_size: _,
+                size_role: _,
             } => {
                 *text = rewritten(text, integration_id);
                 rewrite_color(color);
@@ -225,6 +226,7 @@ mod tests {
                             anchor: Anchor9::Center,
                             font_family: None,
                             font_size: None,
+                            size_role: None,
                         },
                         Layer::Bar {
                             value: ValueBinding::Reference("$(self:position)".to_string()),
@@ -280,6 +282,7 @@ mod tests {
                     anchor: Anchor9::Center,
                     font_family: None,
                     font_size: None,
+                    size_role: None,
                 },
                 Layer::Bar {
                     value: ValueBinding::Reference("$(discord.home:position)".to_string()),
@@ -322,6 +325,7 @@ mod tests {
             anchor: Anchor9::Center,
             font_family: None,
             font_size: None,
+            size_role: None,
         }];
         substitute_self(&mut subject, &IntegrationId("discord.home".to_string()));
 
@@ -333,6 +337,7 @@ mod tests {
                 anchor: Anchor9::Center,
                 font_family: None,
                 font_size: None,
+                size_role: None,
             }]
         );
     }
