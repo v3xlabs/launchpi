@@ -259,8 +259,7 @@ entity and attribute that means. Nothing in the daemon parses those names.
 
 Value changes land in a coalescing queue drained on a short tick, currently
 50 ms. Each drain unions the dirty key sets and re-resolves only those keys. Everything downstream is unchanged: the bounded per-surface
-`mpsc<SurfaceCommand>`, the `PendingRenders` coalescing in
-`daemon/src/streamdeck/studio.rs`, and the write loop.
+`mpsc<SurfaceCommand>`, the `RenderQueue` coalescing in `daemon/src/drivers/streamdeck/queue.rs`, and the transport write loops.
 
 A tick matters because update rates differ by two orders of magnitude. An
 `mpris` position value ticks once a second; a Home Assistant state firehose does

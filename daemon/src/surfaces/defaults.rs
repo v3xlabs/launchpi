@@ -37,7 +37,7 @@ pub(super) fn default_device(
         name: "Stream Deck Studio".to_string(),
         connection: Connection::Network {
             host: "127.0.0.1".to_string(),
-            port: crate::drivers::streamdeck::studio::default_port(),
+            port: crate::drivers::streamdeck::tcp::session::default_port(),
         },
         serial_number: None,
         model: "Stream Deck Studio".to_string(),

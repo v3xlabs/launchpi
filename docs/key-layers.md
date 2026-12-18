@@ -29,7 +29,7 @@ key; one is a colour and one is a picture, and nothing else distinguishes them. 
 `foreground_color` belongs to the text but is stored beside it rather than on it.
 
 **The draw order is hardcoded in the rasteriser, not in the data.** `render_key_image`
-(`drivers/streamdeck/studio.rs`) fixes it: fill, art, icon, text, progress, overlay, border. A badge
+(`daemon/src/drivers/streamdeck/key_image/mod.rs`) fixes it: fill, art, icon, text, progress, overlay, border. A badge
 under the label, or a border beneath a picture, is unrepresentable — not because anyone decided
 against it, but because the order lives in a function.
 

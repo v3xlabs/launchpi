@@ -63,8 +63,7 @@ impl StreamDeckModel {
         self.dials.iter().any(|dial| dial.index == index)
     }
 
-    /// The face the model's keys are drawn with. Models without a JPEG protocol of their own
-    /// get the Studio's, which is what the network driver sent them before models had faces.
+    /// The model's own face for USB rendering, or the Studio face if none is defined.
     pub fn key_face(&self) -> KeyImage {
         self.key_image.unwrap_or(STUDIO_KEY_IMAGE)
     }

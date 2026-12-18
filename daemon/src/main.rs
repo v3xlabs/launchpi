@@ -64,14 +64,14 @@ async fn main() {
                 && surface.connection.kind() == surfaces::managed::ConnectionKind::Network
         })
     {
-        drivers::streamdeck::studio::start_connection_monitor(state.clone(), surface);
+        drivers::streamdeck::tcp::session::start_connection_monitor(state.clone(), surface);
     }
 
-    drivers::streamdeck::usb::start(state.clone());
+    drivers::streamdeck::usb::discovery::start(state.clone());
 
     if config::device_discovery_enabled() {
-        if let Err(error) = drivers::streamdeck::studio::start_discovery(state.clone()) {
-            error!(%error, "unable to start Stream Deck Studio discovery");
+        if let Err(error) = drivers::streamdeck::tcp::discovery::start_discovery(state.clone()) {
+            error!(%error, "unable to start Stream Deck discovery");
         }
     }
 

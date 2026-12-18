@@ -17,7 +17,7 @@ use crate::{
     drivers::streamdeck::{
         key_image,
         model::{model_by_name, STREAM_DECK_STUDIO},
-        studio,
+        tcp::session,
     },
     identifiers::{PanelId, SurfaceId},
     panels::{
@@ -218,7 +218,7 @@ async fn add_device(
         name: non_empty(request.name, "name")?,
         connection: Connection::Network {
             host: non_empty(request.host, "host")?,
-            port: request.port.unwrap_or_else(studio::default_port),
+            port: request.port.unwrap_or_else(session::default_port),
         },
         serial_number: request.serial_number,
         model: model.name.to_string(),
@@ -235,7 +235,7 @@ async fn add_device(
     };
     let surface = state.surfaces.add_managed(surface);
     let _ = state.persist_configuration();
-    studio::start_connection_monitor(state, surface.clone());
+    session::start_connection_monitor(state, surface.clone());
     Ok(Json(surface))
 }
 
@@ -278,7 +278,7 @@ async fn add_discovered_device(
     };
     let surface = state.surfaces.add_managed(surface);
     let _ = state.persist_configuration();
-    studio::start_connection_monitor(state, surface.clone());
+    session::start_connection_monitor(state, surface.clone());
     Ok(Json(surface))
 }
 
@@ -295,7 +295,7 @@ async fn update_device(
     if request.is_enabled {
         // A USB deck is not dialled. Enabling it asks the USB driver to look at what is plugged in.
         match surface.connection {
-            Connection::Network { .. } => studio::start_connection_monitor(state, surface.clone()),
+            Connection::Network { .. } => session::start_connection_monitor(state, surface.clone()),
             Connection::Usb => state.surfaces.request_usb_scan(),
         }
     }

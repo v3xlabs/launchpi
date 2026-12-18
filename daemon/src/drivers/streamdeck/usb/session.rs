@@ -1,26 +1,33 @@
 use std::{
-    error::Error,
-    fmt::{self, Display, Formatter},
-    io::ErrorKind,
+    future::Future,
+    io,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
+    thread::{self, JoinHandle},
+    time::Duration,
 };
 
-use async_hid::{AsyncHidFeatureHandle, AsyncHidRead, AsyncHidWrite, HidError};
-use tokio::sync::{mpsc, oneshot, watch};
+use async_hid::{AsyncHidFeatureHandle, AsyncHidRead, AsyncHidWrite, DeviceId, HidBackend};
+use tokio::{
+    runtime,
+    sync::{mpsc, oneshot, watch},
+    time::sleep,
+};
 use tracing::{debug, info, warn};
 
 use crate::{
     assets::AssetStore,
     drivers::streamdeck::{
+        input::{self, Input},
         key_image::render_key_image,
         model::{KeyImage, StreamDeckModel},
         queue::RenderQueue,
-        reports::{self, Input, FEATURE_REPORT_SIZE},
+        reports::{self, FEATURE_REPORT_SIZE},
     },
     identifiers::SurfaceId,
+    state::AppState,
     surfaces::{
         command::{KeyRendering, SurfaceCommand},
         managed::SurfaceStatus,
@@ -28,218 +35,120 @@ use crate::{
     },
 };
 
-/// `GET FEATURE 06` answers `[06, declared length, serial ASCII..]`.
-const SERIAL_REPORT_ID: u8 = 0x06;
-/// `GET FEATURE 05` answers `[05, 0c, checksum x4, version ASCII x8]` for the primary firmware.
-const FIRMWARE_REPORT_ID: u8 = 0x05;
-const FIRMWARE_VERSION_OFFSET: usize = 6;
-const FIRMWARE_VERSION_LENGTH: usize = 8;
+use super::hid::{is_present, open, read_identity, report_error, Endpoint, SessionError};
+
 /// An input report is at most this long, according to Elgato's HID documentation. Reading into a
 /// buffer any smaller would cut a report off.
 const INPUT_REPORT_BUFFER_SIZE: usize = 512;
-const ENODEV: i32 = 19;
-const EPROTO: i32 = 71;
-/// Linux can report a failed transfer before it removes the hidraw node.
-const REMOVE_EVENT_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// The three halves of one opened USB HID device. They are separate because HID keeps them
-/// separate: input reports come off the reader, output reports go to the writer, and feature
-/// reports are their own calls. Nothing here is a byte stream, and nothing here is framed.
-pub struct Endpoint<R, W, F> {
-    pub reader: R,
-    pub writer: W,
-    pub feature: F,
+/// How long a session that failed on a report waits before the deck is opened again. A deck that
+/// is still plugged in after a failed write is worth another try, and one every few seconds is
+/// slow enough not to flood the log when it keeps failing.
+const RETRY_DELAY: Duration = Duration::from_secs(5);
+
+/// One plugged-in deck's session, kept so an unplug can end it and a scan can tell it is alive.
+pub(super) struct Running {
+    pub(super) stop: oneshot::Sender<()>,
+    pub(super) task: JoinHandle<()>,
 }
 
-#[derive(Debug)]
-pub enum SessionError {
-    /// The device could not be opened.
-    Open(HidError),
-    /// A report did not go through. `what` names which one.
-    Report {
-        what: &'static str,
-        source: HidError,
-    },
-    /// The serial number report held no serial, and a deck without one cannot be told apart from
-    /// another of its model.
-    NoSerial,
-    Render(String),
+impl Running {
+    pub(super) fn spawn<F>(
+        run: impl FnOnce(oneshot::Receiver<()>) -> F + Send + 'static,
+    ) -> io::Result<Self>
+    where
+        F: Future<Output = ()>,
+    {
+        let (stop, stopped) = oneshot::channel();
+        // hidraw writes and feature ioctls can block even when the file is nonblocking.
+        let task = thread::Builder::new()
+            .name("launchpi-usb".to_string())
+            .spawn(
+                move || match runtime::Builder::new_current_thread().enable_all().build() {
+                    Ok(runtime) => runtime.block_on(run(stopped)),
+                    Err(error) => warn!(%error, "unable to start USB Stream Deck runtime"),
+                },
+            )?;
+        Ok(Self { stop, task })
+    }
 }
 
-impl SessionError {
-    pub fn is_unplug(&self) -> bool {
-        matches!(
-            self,
-            Self::Open(HidError::Disconnected | HidError::NotConnected)
-                | Self::Report {
-                    source: HidError::Disconnected | HidError::NotConnected,
-                    ..
-                }
-        )
-    }
-
-    pub fn on_device(mut self, is_present: impl FnOnce() -> bool) -> Self {
-        if let Self::Open(source) | Self::Report { source, .. } = &mut self {
-            if (cfg!(target_os = "linux") && hid_errno(source) == Some(ENODEV)) || !is_present() {
-                *source = HidError::Disconnected;
-            }
-        }
-        self
-    }
-
-    async fn on_report(self, is_present: &impl Fn() -> bool) -> Self {
-        let error = self.on_device(is_present);
-        if cfg!(target_os = "linux")
-            && matches!(&error, Self::Report { source, .. }
-                if matches!(source, HidError::Message(_)) || hid_errno(source) == Some(EPROTO))
-        {
-            // async-hid does not expose a typed errno for failed feature ioctls.
-            tokio::time::sleep(REMOVE_EVENT_GRACE).await;
-            return error.on_device(is_present);
-        }
-        error
-    }
-
-    /// A report failed on a device that is still there, which another open may get past.
-    pub fn is_transient(&self) -> bool {
-        match self {
-            Self::Open(source) => is_io(source, ErrorKind::PermissionDenied),
-            Self::Report { .. } => !self.is_unplug(),
-            _ => false,
+pub(super) fn spawn_session(
+    state: &AppState,
+    backend: &HidBackend,
+    id: &DeviceId,
+) -> Option<Running> {
+    let (state, backend, device) = (state.clone(), backend.clone(), id.clone());
+    match Running::spawn(move |stopped| keep(state, backend, device, stopped)) {
+        Ok(deck) => Some(deck),
+        Err(error) => {
+            warn!(hid_path = ?id, %error, "unable to start USB Stream Deck thread");
+            None
         }
     }
 }
 
-impl Display for SessionError {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Open(source) if is_io(source, ErrorKind::PermissionDenied) => write!(
-                formatter,
-                "unable to open the USB HID device: {source}; the service user needs read and \
-                 write access to its hidraw node, which the udev rule of the NixOS module grants \
-                 to the launchpi group"
-            ),
-            Self::Open(source) => write!(formatter, "unable to open the USB HID device: {source}"),
-            Self::Report { what, source } => write!(formatter, "{what} failed: {source}"),
-            Self::NoSerial => formatter.write_str(
-                "the device reported no serial number, so it cannot be told apart from another deck",
-            ),
-            Self::Render(message) => write!(formatter, "unable to draw a key: {message}"),
-        }
-    }
-}
-
-impl Error for SessionError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Open(source) | Self::Report { source, .. } => Some(source),
-            Self::NoSerial | Self::Render(_) => None,
-        }
-    }
-}
-
-/// Whether the error is an operating system error of this kind. async-hid wraps those in
-/// `HidError::Other` instead of giving them variants of their own.
-pub fn is_io(error: &HidError, kind: ErrorKind) -> bool {
-    matches!(
-        error,
-        HidError::Other(inner)
-            if inner
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|io_error| io_error.kind() == kind)
-    )
-}
-
-fn hid_errno(source: &HidError) -> Option<i32> {
-    let HidError::Other(error) = source else {
-        return None;
-    };
-    error.downcast_ref::<std::io::Error>()?.raw_os_error()
-}
-
-struct Identity {
-    serial_number: String,
-    firmware_version: Option<String>,
-}
-
-/// The serial number out of a `GET FEATURE 06` answer. The string ends where the report says it
-/// does or at the first NUL, whichever comes first. A zero length is treated as not declared,
-/// since the NUL still ends the string.
-pub fn parse_serial(report: &[u8]) -> Option<String> {
-    let declared = usize::from(*report.get(1)?);
-    let text = report.get(2..)?;
-    let text = if declared == 0 {
-        text
-    } else {
-        &text[..declared.min(text.len())]
-    };
-    ascii_before_nul(text)
-}
-
-/// The primary firmware version out of a `GET FEATURE 05` answer.
-pub fn parse_firmware(report: &[u8]) -> Option<String> {
-    let version = report.get(FIRMWARE_VERSION_OFFSET..)?;
-    ascii_before_nul(&version[..FIRMWARE_VERSION_LENGTH.min(version.len())])
-}
-
-fn ascii_before_nul(bytes: &[u8]) -> Option<String> {
-    let end = bytes
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(bytes.len());
-    let text = &bytes[..end];
-    (!text.is_empty() && text.is_ascii())
-        .then(|| String::from_utf8_lossy(text).trim().to_string())
-        .filter(|text| !text.is_empty())
-}
-
-fn report_error(what: &'static str) -> impl FnOnce(HidError) -> SessionError {
-    move |source| SessionError::Report { what, source }
-}
-
-async fn read_feature<F: AsyncHidFeatureHandle>(
-    feature: &mut F,
-    report_id: u8,
-    what: &'static str,
-    is_present: &impl Fn() -> bool,
-) -> Result<Vec<u8>, SessionError> {
-    let mut report = [0_u8; FEATURE_REPORT_SIZE];
-    report[0] = report_id;
-    let length = match feature.read_feature_report(&mut report).await {
-        Ok(length) => length,
-        Err(source) => {
-            return Err(SessionError::Report { what, source }
-                .on_report(is_present)
-                .await)
-        }
-    };
-    Ok(report[..length.min(FEATURE_REPORT_SIZE)].to_vec())
-}
-
-async fn read_identity<F: AsyncHidFeatureHandle>(
-    feature: &mut F,
-    is_present: &impl Fn() -> bool,
-) -> Result<Identity, SessionError> {
-    let serial_number =
-        parse_serial(&read_feature(feature, SERIAL_REPORT_ID, "serial number", is_present).await?)
-            .ok_or(SessionError::NoSerial)?;
-    tokio::task::yield_now().await;
-    // Firmware is optional, but do not warn or attach a deck that left during the ioctl.
-    let firmware_version =
-        match read_feature(feature, FIRMWARE_REPORT_ID, "firmware version", is_present).await {
-            Ok(report) => parse_firmware(&report),
-            Err(error) => {
-                if error.is_unplug() {
-                    return Err(error);
-                }
-                warn!(%error, serial_number, "unable to read the firmware version");
-                None
-            }
+/// Keeps one deck going: opens it, runs it, and opens it again after a failure that is not the
+/// deck leaving.
+async fn keep(
+    state: AppState,
+    backend: HidBackend,
+    id: DeviceId,
+    mut stopped: oneshot::Receiver<()>,
+) {
+    loop {
+        let error = match open_and_serve(&state, &backend, &id, &mut stopped).await {
+            Ok(()) => return,
+            Err(error) => error.on_device(|| is_present(&id)),
         };
-    Ok(Identity {
-        serial_number,
-        firmware_version,
-    })
+        if error.is_unplug() {
+            debug!(%error, "USB Stream Deck is gone");
+            return;
+        }
+        if !error.is_transient() {
+            warn!(%error, "USB Stream Deck was not started");
+            return;
+        }
+        warn!(
+            %error,
+            retry_in_seconds = RETRY_DELAY.as_secs(),
+            "USB Stream Deck session failed"
+        );
+        tokio::select! {
+            () = sleep(RETRY_DELAY) => {}
+            _ = &mut stopped => return,
+        }
+    }
+}
+
+async fn open_and_serve(
+    state: &AppState,
+    backend: &HidBackend,
+    id: &DeviceId,
+    stopped: &mut oneshot::Receiver<()>,
+) -> Result<(), SessionError> {
+    let Some((model, endpoint)) = open(backend, id).await? else {
+        return Ok(());
+    };
+    info!(
+        hid_path = ?id,
+        model = model.name,
+        "opened USB Stream Deck"
+    );
+    serve(
+        &state.surfaces,
+        Some(&state.assets),
+        model,
+        endpoint,
+        stopped,
+        || is_present(id),
+        || {
+            if let Err(error) = state.persist_configuration() {
+                warn!(%error, "unable to save the newly detected USB Stream Deck");
+            }
+        },
+    )
+    .await
 }
 
 /// Runs one deck from the moment its HID device is open until it goes away, is switched off in the
@@ -384,7 +293,7 @@ impl<R: AsyncHidRead> InputLoop<'_, R> {
                 return Ok(());
             }
             let packet = &report[..length.min(INPUT_REPORT_BUFFER_SIZE)];
-            let input = reports::decode_input(packet, key_count, self.model.dials);
+            let input = input::decode_input(packet, key_count, self.model.dials);
             match &input {
                 Input::Unidentified => {
                     warn!(length, "input report too short to identify");
@@ -396,7 +305,7 @@ impl<R: AsyncHidRead> InputLoop<'_, R> {
                     debug!(report, length, "unhandled Stream Deck input report");
                 }
                 Input::Keys(_) | Input::DialPresses(_) | Input::DialTurns(_) | Input::NfcTag(_) => {
-                    reports::record_input(self.surfaces, self.surface_id, &input);
+                    input::record_input(self.surfaces, self.surface_id, &input);
                 }
             }
         }
