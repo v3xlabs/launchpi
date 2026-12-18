@@ -8,7 +8,6 @@ use crate::{
     drivers::streamdeck::model::{model_by_name, STREAM_DECK},
     identifiers::{PanelId, SurfaceId},
     surfaces::{
-        defaults::stream_deck_capabilities,
         layout::{SurfaceCapabilities, SurfaceLayout},
         managed::{Connection, ConnectionKind, ManagedSurface, SurfaceStatus},
     },
@@ -88,7 +87,7 @@ impl TryFrom<ConfiguredDevice> for ManagedSurface {
                 .unwrap_or_else(|| model.map_or(STREAM_DECK.layout, |model| model.layout)),
             capabilities: device
                 .capabilities
-                .unwrap_or_else(|| stream_deck_capabilities(model.unwrap_or(&STREAM_DECK))),
+                .unwrap_or_else(|| model.unwrap_or(&STREAM_DECK).capabilities()),
             model: device.model,
             requested_panel_id: device.active_panel_id.clone(),
             active_panel_id: device.active_panel_id,
@@ -247,7 +246,7 @@ mod tests {
 
     #[test]
     fn saving_keeps_a_reference_that_fails_and_leaves_an_omitted_one_omitted() {
-        use crate::surfaces::{defaults::default_panel, registry::SurfaceRegistry};
+        use crate::surfaces::{fixtures::default_panel, registry::SurfaceRegistry};
         let devices = parse(
             r#"
 version = 2

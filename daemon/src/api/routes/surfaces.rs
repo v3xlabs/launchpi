@@ -27,11 +27,13 @@ use crate::{
     state::AppState,
     surfaces::{
         command::KeyRendering,
-        defaults::stream_deck_capabilities,
         input::{SurfaceInput, SurfaceInputError},
         inventory::DeviceInventory,
-        layout::{SurfaceCapabilities, SurfaceLayout},
-        managed::{AddNetworkSurface, Connection, ManagedSurface, SurfaceStatus, UpdateSurface},
+        layout::SurfaceCapabilities,
+        managed::{
+            default_brightness, AddNetworkSurface, Connection, ManagedSurface, NewSurface,
+            UpdateSurface,
+        },
     },
 };
 
@@ -213,27 +215,20 @@ async fn add_device(
     Json(request): Json<AddNetworkSurface>,
 ) -> Result<Json<ManagedSurface>, ApiError> {
     let model = request.kind.model();
-    let surface = ManagedSurface {
-        surface_id: state.surfaces.create_surface_id(),
-        name: non_empty(request.name, "name")?,
-        connection: Connection::Network {
-            host: non_empty(request.host, "host")?,
-            port: request.port.unwrap_or_else(session::default_port),
-        },
-        serial_number: request.serial_number,
-        model: model.name.to_string(),
-        layout: model.layout,
-        capabilities: stream_deck_capabilities(model),
-        active_panel_id: panel_for_layout(&state, model.layout),
-        requested_panel_id: None,
-        brightness: 100,
-        is_display_off: false,
-        open_subpanels: Vec::new(),
-        is_enabled: true,
-        parent_surface_id: None,
-        status: SurfaceStatus::Connecting,
-        last_error: None,
-    };
+    let surface = state
+        .surfaces
+        .surface_for_model(NewSurface {
+            name: non_empty(request.name, "name")?,
+            connection: Connection::Network {
+                host: non_empty(request.host, "host")?,
+                port: request.port.unwrap_or_else(session::default_port),
+            },
+            serial_number: request.serial_number,
+            model,
+            brightness: default_brightness(),
+            parent_surface_id: None,
+        })
+        .map_err(|error| ApiError::internal(anyhow::anyhow!(error)))?;
     let surface = state.surfaces.add_managed(surface);
     let _ = state.persist_configuration();
     session::start_connection_monitor(state, surface.clone());
@@ -257,27 +252,20 @@ async fn add_discovered_device(
     // Discovery only advertises a model name. Anything it does not name is assumed to be a Studio,
     // which is what it was before probing existed; connecting corrects the identity either way.
     let model = model_by_name(&discovered.model).unwrap_or(&STREAM_DECK_STUDIO);
-    let surface = ManagedSurface {
-        surface_id: state.surfaces.create_surface_id(),
-        name: discovered.name,
-        connection: Connection::Network {
-            host: discovered.host,
-            port: discovered.port,
-        },
-        serial_number: discovered.serial_number,
-        model: discovered.model,
-        layout: model.layout,
-        capabilities: stream_deck_capabilities(model),
-        active_panel_id: panel_for_layout(&state, model.layout),
-        requested_panel_id: None,
-        brightness: 100,
-        is_display_off: false,
-        open_subpanels: Vec::new(),
-        is_enabled: true,
-        parent_surface_id: None,
-        status: SurfaceStatus::Connecting,
-        last_error: None,
-    };
+    let surface = state
+        .surfaces
+        .surface_for_model(NewSurface {
+            name: discovered.name,
+            connection: Connection::Network {
+                host: discovered.host,
+                port: discovered.port,
+            },
+            serial_number: discovered.serial_number,
+            model,
+            brightness: default_brightness(),
+            parent_surface_id: None,
+        })
+        .map_err(|error| ApiError::internal(anyhow::anyhow!(error)))?;
     let surface = state.surfaces.add_managed(surface);
     let _ = state.persist_configuration();
     session::start_connection_monitor(state, surface.clone());
@@ -464,19 +452,6 @@ async fn save_configuration(State(state): State<AppState>) -> Result<StatusCode,
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// A panel already configured for exactly this grid, without provisioning one.
-fn panel_for_layout(state: &AppState, layout: SurfaceLayout) -> Option<PanelId> {
-    let SurfaceLayout::Grid { columns, rows } = layout else {
-        return None;
-    };
-    state
-        .surfaces
-        .panels()
-        .into_iter()
-        .find(|panel| panel.layout.columns == columns && panel.layout.rows == rows)
-        .map(|panel| panel.panel_id)
-}
-
 fn non_empty(value: String, field_name: &str) -> Result<String, ApiError> {
     let value = value.trim().to_string();
     if value.is_empty() {
@@ -489,6 +464,7 @@ fn non_empty(value: String, field_name: &str) -> Result<String, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surfaces::managed::SurfaceStatus;
 
     #[test]
     fn the_input_body_is_tagged_on_kind() {

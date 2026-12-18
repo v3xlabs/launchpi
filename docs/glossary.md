@@ -45,8 +45,8 @@ brightness = 65
 is_enabled = true
 ```
 
-`surface_id` is opaque. It begins `stream-deck-studio-` for every Stream Deck whatever the model,
-for historical reasons — never read a model out of it.
+`surface_id` is opaque, so never read a model out of it.
+An id in a config file keeps working whatever its prefix, and a new id is `surface-N`.
 
 `brightness` is the preferred awake backlight level. Manual display-off state is runtime-only and
 temporarily forces the hardware brightness to zero without changing this preference.

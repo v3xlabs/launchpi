@@ -226,7 +226,11 @@ mod tests {
     use super::*;
     use crate::{
         panels::rendered_state::Layer,
-        surfaces::{command::SurfaceCommand, defaults::default_panel, layout::SurfaceCapabilities},
+        surfaces::{
+            command::SurfaceCommand,
+            fixtures::{default_panel, registry_with_studio},
+            layout::SurfaceCapabilities,
+        },
     };
 
     #[test]
@@ -235,7 +239,7 @@ mod tests {
         panel.controls[0].pressed_state.as_mut().unwrap().layers[0] = Layer::Fill {
             color: RgbaColor::opaque(255, 0, 0).into(),
         };
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![panel]);
+        let registry = registry_with_studio(vec![panel]);
         let surface_id = registry.managed_surfaces()[0].surface_id.clone();
         let mut events = registry.subscribe();
         let (_active, mut commands, _brightness) = registry.activate(&surface_id);
@@ -274,7 +278,7 @@ mod tests {
 
     #[test]
     fn display_off_wakes_on_the_first_key_without_emitting_a_control_press() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let surface_id = registry.managed_surfaces()[0].surface_id.clone();
         let (_active, _commands, mut brightness) = registry.activate(&surface_id);
 
@@ -297,7 +301,7 @@ mod tests {
     /// two surfaces. Waking is per surface, because waking is a key press on one of them.
     #[test]
     fn one_action_sleeps_every_surface_it_names_and_each_wakes_on_its_own_key() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let first = registry.managed_surfaces()[0].surface_id.clone();
         let mut second = registry.managed(&first).unwrap();
         second.surface_id = SurfaceId("stream-deck-studio-2".to_string());
@@ -322,7 +326,7 @@ mod tests {
 
     #[test]
     fn a_batch_is_validated_before_any_display_changes() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let stream_deck = registry.managed_surfaces()[0].surface_id.clone();
         let mut unsupported = registry.managed(&stream_deck).unwrap();
         unsupported.surface_id = SurfaceId("launchpad-1".to_string());
@@ -338,13 +342,13 @@ mod tests {
 
     #[test]
     fn a_dock_target_controls_its_child_and_keeps_the_preference_on_the_parent() {
-        let mut parent = crate::surfaces::defaults::default_device(&[], None);
+        let mut parent = crate::surfaces::fixtures::studio_device();
         parent.surface_id = SurfaceId("dock-1".to_string());
         parent.model = "Stream Deck Network Dock".to_string();
         parent.capabilities = SurfaceCapabilities::default();
         let parent_id = parent.surface_id.clone();
         let registry = SurfaceRegistry::from_configuration(vec![parent], vec![default_panel()]);
-        let mut child = crate::surfaces::defaults::default_device(&[], None);
+        let mut child = crate::surfaces::fixtures::studio_device();
         child.surface_id = SurfaceId("dock-child-1".to_string());
         child.parent_surface_id = Some(parent_id.clone());
         let child_id = child.surface_id.clone();

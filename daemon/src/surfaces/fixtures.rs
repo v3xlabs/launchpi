@@ -1,57 +1,39 @@
 use crate::{
-    drivers::streamdeck::model::{StreamDeckModel, STREAM_DECK_STUDIO},
-    identifiers::{PanelId, SurfaceId},
-    panels::rendered_state::RgbaColor,
-    surfaces::{
-        layout::{SurfaceCapabilities, SurfaceLayout},
-        managed::{Connection, ManagedSurface, SurfaceStatus},
-    },
-};
-#[cfg(test)]
-use crate::{
-    identifiers::ControlId,
+    drivers::streamdeck::model::STREAM_DECK_STUDIO,
+    identifiers::{ControlId, PanelId, SurfaceId},
     panels::{
-        control::Control, dial::PanelDial, rendered_state::RenderedState, Panel, PanelLayout,
+        control::Control,
+        dial::PanelDial,
+        rendered_state::{RenderedState, RgbaColor},
+        Panel, PanelLayout,
     },
-    surfaces::layout::SurfacePosition,
+    surfaces::{
+        layout::SurfacePosition,
+        managed::{Connection, ManagedSurface, SurfaceStatus},
+        registry::SurfaceRegistry,
+    },
 };
 
-pub fn stream_deck_capabilities(model: &StreamDeckModel) -> SurfaceCapabilities {
-    SurfaceCapabilities {
-        supports_color: true,
-        supports_images: true,
-        supports_text: true,
-        supports_brightness: model.supports_brightness,
-        supports_haptics: false,
-    }
+pub fn registry_with_studio(panels: Vec<Panel>) -> SurfaceRegistry {
+    SurfaceRegistry::from_configuration(vec![studio_device()], panels)
 }
 
-pub fn studio_capabilities() -> SurfaceCapabilities {
-    stream_deck_capabilities(&STREAM_DECK_STUDIO)
-}
-
-pub(super) fn default_device(
-    devices: &[ManagedSurface],
-    active_panel_id: Option<PanelId>,
-) -> ManagedSurface {
+pub fn studio_device() -> ManagedSurface {
     ManagedSurface {
-        surface_id: SurfaceId(format!("stream-deck-studio-{}", devices.len() + 1)),
-        name: "Stream Deck Studio".to_string(),
+        surface_id: SurfaceId("stream-deck-studio-1".to_string()),
+        name: STREAM_DECK_STUDIO.name.to_string(),
         connection: Connection::Network {
             host: "127.0.0.1".to_string(),
             port: crate::drivers::streamdeck::tcp::session::default_port(),
         },
         serial_number: None,
-        model: "Stream Deck Studio".to_string(),
-        layout: SurfaceLayout::Grid {
-            columns: 16,
-            rows: 2,
-        },
-        capabilities: studio_capabilities(),
+        model: STREAM_DECK_STUDIO.name.to_string(),
+        layout: STREAM_DECK_STUDIO.layout,
+        capabilities: STREAM_DECK_STUDIO.capabilities(),
         brightness: 100,
         is_display_off: false,
-        requested_panel_id: active_panel_id.clone(),
-        active_panel_id,
+        active_panel_id: None,
+        requested_panel_id: None,
         open_subpanels: Vec::new(),
         is_enabled: true,
         parent_surface_id: None,
@@ -60,8 +42,7 @@ pub(super) fn default_device(
     }
 }
 
-#[cfg(test)]
-pub(crate) fn default_panel() -> Panel {
+pub fn default_panel() -> Panel {
     Panel {
         panel_id: PanelId("panel-1".to_string()),
         name: "Hello".to_string(),
@@ -70,7 +51,7 @@ pub(crate) fn default_panel() -> Panel {
             rows: 2,
         },
         font_family: None,
-        capabilities: studio_capabilities(),
+        capabilities: STREAM_DECK_STUDIO.capabilities(),
         controls: vec![Control {
             control_id: ControlId("hello".to_string()),
             name: "Hello".to_string(),
@@ -99,11 +80,11 @@ pub(crate) fn default_panel() -> Panel {
     }
 }
 
-pub(super) fn white() -> RgbaColor {
+fn white() -> RgbaColor {
     color(u8::MAX, u8::MAX, u8::MAX)
 }
 
-pub(super) fn color(red: u8, green: u8, blue: u8) -> RgbaColor {
+fn color(red: u8, green: u8, blue: u8) -> RgbaColor {
     RgbaColor {
         red,
         green,

@@ -1,20 +1,13 @@
 use std::collections::HashMap;
 
-use tracing::error;
-
 use crate::{
     bindings::action::Action,
     events::ServerEvent,
-    identifiers::{ControlId, PanelId},
-    panels::{
-        control::Control,
-        rendered_state::RenderedState,
-        {Panel, PanelLayout},
-    },
+    identifiers::PanelId,
+    panels::{Panel, PanelLayout},
     surfaces::{
-        defaults::{color, studio_capabilities, white},
         ids::IdMint,
-        layout::{SurfaceCapabilities, SurfaceLayout, SurfacePosition},
+        layout::{SurfaceCapabilities, SurfaceLayout},
         logs::SurfaceLogLevel,
         managed::ManagedSurface,
         registry::SurfaceRegistry,
@@ -23,69 +16,27 @@ use crate::{
 
 impl SurfaceRegistry {
     pub fn panels(&self) -> Vec<Panel> {
-        self.panels.read().unwrap().values().cloned().collect()
+        self.panels.read().unwrap().clone()
     }
 
     pub fn panel(&self, panel_id: &str) -> Option<Panel> {
-        self.panels.read().unwrap().get(panel_id).cloned()
+        self.panels
+            .read()
+            .unwrap()
+            .iter()
+            .find(|panel| panel.panel_id.0 == panel_id)
+            .cloned()
     }
 
     pub fn create_panel_id(&self) -> Result<PanelId, String> {
         let panels = self.panels.read().unwrap();
         self.panel_ids
-            .mint(|id| panels.contains_key(id))
+            .mint(|id| panels.iter().any(|panel| panel.panel_id.0 == id))
             .map(PanelId)
     }
 
     pub fn panel_id_mint(&self) -> &IdMint {
         &self.panel_ids
-    }
-
-    pub fn ensure_default_panel_for_layout(&self, layout: &SurfaceLayout) -> Option<PanelId> {
-        let SurfaceLayout::Grid { columns, rows } = layout else {
-            return None;
-        };
-        let (columns, rows) = (*columns, *rows);
-        if let Some(existing) = self
-            .panels()
-            .into_iter()
-            .find(|panel| panel.layout.columns == columns && panel.layout.rows == rows)
-        {
-            return Some(existing.panel_id);
-        }
-        let controls = (0..rows)
-            .flat_map(|row| {
-                (0..columns).map(move |column| {
-                    let index = row * columns + column;
-                    Control {
-                        control_id: ControlId(format!("auto-{row}-{column}")),
-                        name: format!("Key {index}"),
-                        position: SurfacePosition { column, row },
-                        default_state: RenderedState::labelled(
-                            format!("{index}"),
-                            white(),
-                            color(0, 0, 0),
-                            false,
-                        ),
-                        pressed_state: None,
-                        action_bindings: Vec::new(),
-                    }
-                })
-            })
-            .collect();
-        let panel = Panel {
-            panel_id: self
-                .create_panel_id()
-                .inspect_err(|error| error!(%error, "no id for an automatic panel"))
-                .ok()?,
-            name: format!("Auto {columns}x{rows}"),
-            layout: PanelLayout { columns, rows },
-            font_family: None,
-            capabilities: studio_capabilities(),
-            controls,
-            dials: Vec::new(),
-        };
-        self.upsert_panel(panel).ok().map(|panel| panel.panel_id)
     }
 
     pub fn upsert_panel(&self, panel: Panel) -> Result<Panel, String> {
@@ -96,10 +47,16 @@ impl SurfaceRegistry {
         }) {
             return Err("panel is incompatible with a device it is assigned to".to_string());
         }
-        self.panels
-            .write()
-            .unwrap()
-            .insert(panel.panel_id.0.clone(), panel.clone());
+        {
+            let mut panels = self.panels.write().unwrap();
+            match panels
+                .iter_mut()
+                .find(|existing| existing.panel_id == panel.panel_id)
+            {
+                Some(existing) => *existing = panel.clone(),
+                None => panels.push(panel.clone()),
+            }
+        }
         let assigned_surface_ids: Vec<_> = self
             .managed
             .read()
@@ -117,7 +74,13 @@ impl SurfaceRegistry {
     }
 
     pub fn remove_panel(&self, panel_id: &str) -> Option<Panel> {
-        let removed = self.panels.write().unwrap().remove(panel_id)?;
+        let removed = {
+            let mut panels = self.panels.write().unwrap();
+            let position = panels
+                .iter()
+                .position(|panel| panel.panel_id.0 == panel_id)?;
+            panels.remove(position)
+        };
         let remaining = self.panels();
         let affected: Vec<_> = {
             let mut devices = self.managed.write().unwrap();
@@ -265,11 +228,13 @@ mod tests {
     use super::*;
     use crate::{
         bindings::action::{ActionBinding, ActionTrigger},
+        drivers::streamdeck::model::STREAM_DECK_XL,
         identifiers::SurfaceId,
         panels::rendered_state::RgbaColor,
         surfaces::{
             command::SurfaceCommand,
-            defaults::{default_device, default_panel},
+            fixtures::{default_panel, registry_with_studio, studio_device},
+            managed::{Connection, NewSurface},
         },
     };
 
@@ -279,6 +244,12 @@ mod tests {
             gesture: ActionTrigger::Press,
             actions: vec![action],
         }];
+        panel
+    }
+
+    fn panel_named(id: &str) -> Panel {
+        let mut panel = default_panel();
+        panel.panel_id = PanelId(id.to_string());
         panel
     }
 
@@ -313,7 +284,7 @@ mod tests {
     #[test]
     fn rejects_assigning_a_panel_with_an_incompatible_layout() {
         let panel = default_panel();
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![panel.clone()]);
+        let registry = registry_with_studio(vec![panel.clone()]);
         let mut incompatible = panel;
         incompatible.panel_id.0 = "incompatible".to_string();
         incompatible.layout.columns = 3;
@@ -328,16 +299,18 @@ mod tests {
 
     #[test]
     fn deleting_a_panel_darkens_a_device_that_asked_for_it_and_moves_one_that_did_not() {
-        let asked = default_device(&[], Some(PanelId("panel-1".to_string())));
-        let mut unasked = default_device(std::slice::from_ref(&asked), None);
+        let mut asked = studio_device();
+        asked.requested_panel_id = Some(PanelId("panel-1".to_string()));
+        let mut unasked = studio_device();
+        unasked.surface_id = SurfaceId("stream-deck-studio-2".to_string());
         unasked.connection = crate::surfaces::managed::Connection::Network {
             host: "10.0.0.2".to_string(),
             port: 5343,
         };
-        let mut spare = default_panel();
-        spare.panel_id = PanelId("panel-2".to_string());
-        let registry =
-            SurfaceRegistry::from_configuration(vec![asked, unasked], vec![default_panel(), spare]);
+        let registry = SurfaceRegistry::from_configuration(
+            vec![asked, unasked],
+            vec![default_panel(), panel_named("panel-2")],
+        );
         let asked_id = SurfaceId("stream-deck-studio-1".to_string());
         let (_is_active, mut commands, _brightness) = registry.activate(&asked_id);
 
@@ -377,15 +350,15 @@ mod tests {
     #[test]
     fn a_failed_reference_leaves_the_device_unassigned_and_an_omitted_one_takes_the_first_fit() {
         let active_panel = |saved: Option<&str>, panels: Vec<Panel>| {
-            let device = default_device(&[], saved.map(|id| PanelId(id.to_string())));
+            let mut device = studio_device();
+            device.requested_panel_id = saved.map(|id| PanelId(id.to_string()));
             SurfaceRegistry::from_configuration(vec![device], panels)
                 .managed(&SurfaceId("stream-deck-studio-1".to_string()))
                 .expect("configured device should exist")
                 .active_panel_id
                 .map(|id| id.0)
         };
-        let mut other_layout = default_panel();
-        other_layout.panel_id = PanelId("panel-2".to_string());
+        let mut other_layout = panel_named("panel-2");
         other_layout.layout = PanelLayout {
             columns: 8,
             rows: 4,
@@ -407,23 +380,15 @@ mod tests {
 
     #[test]
     fn a_new_panel_id_follows_the_highest_existing_number_and_skips_taken_ids() {
-        let panel = |id: &str| {
-            let mut panel = default_panel();
-            panel.panel_id = PanelId(id.to_string());
-            panel
-        };
-        let registry = SurfaceRegistry::from_configuration(
-            Vec::new(),
-            vec![
-                panel("panel-1"),
-                panel("panel-3"),
-                panel("studio-panel-2"),
-                panel("hello"),
-            ],
-        );
+        let registry = registry_with_studio(vec![
+            panel_named("panel-1"),
+            panel_named("panel-3"),
+            panel_named("studio-panel-2"),
+            panel_named("hello"),
+        ]);
         registry.remove_panel("panel-3");
         registry
-            .upsert_panel(panel("panel-5"))
+            .upsert_panel(panel_named("panel-5"))
             .expect("a panel with a chosen id is valid");
 
         let created: Vec<String> = (0..2)
@@ -434,23 +399,37 @@ mod tests {
     }
 
     #[test]
-    fn auto_provisions_a_panel_for_an_unseen_child_layout() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
-        let layout = SurfaceLayout::Grid {
-            columns: 5,
-            rows: 3,
+    fn an_admitted_device_takes_the_first_panel_in_configured_order_that_it_can_show() {
+        let panel = |id: &str, columns: u16, rows: u16, has_haptics: bool| {
+            let mut panel = panel_named(id);
+            panel.layout = PanelLayout { columns, rows };
+            panel.capabilities.supports_haptics = has_haptics;
+            panel
+        };
+        let admit = |registry: &SurfaceRegistry| {
+            registry
+                .surface_for_model(NewSurface {
+                    name: "XL".to_string(),
+                    connection: Connection::Usb,
+                    serial_number: Some("XL-1".to_string()),
+                    model: &STREAM_DECK_XL,
+                    brightness: 100,
+                    parent_surface_id: None,
+                })
+                .expect("a surface")
+                .active_panel_id
+                .map(|id| id.0)
         };
 
-        let panel_id = registry
-            .ensure_default_panel_for_layout(&layout)
-            .expect("a panel should be provisioned");
-        let panel = registry.panel(&panel_id.0).expect("panel should exist");
-        assert_eq!(panel.controls.len(), 15);
-        assert_eq!((panel.layout.columns, panel.layout.rows), (5, 3));
+        let registry = registry_with_studio(vec![
+            default_panel(),
+            panel("haptic", 8, 4, true),
+            panel("main", 8, 4, false),
+            panel("media", 8, 4, false),
+        ]);
+        assert_eq!(admit(&registry).as_deref(), Some("main"));
 
-        let reused = registry
-            .ensure_default_panel_for_layout(&layout)
-            .expect("existing panel should be reused");
-        assert_eq!(reused, panel_id);
+        let registry = registry_with_studio(vec![default_panel(), panel("haptic", 8, 4, true)]);
+        assert_eq!(admit(&registry), None);
     }
 }

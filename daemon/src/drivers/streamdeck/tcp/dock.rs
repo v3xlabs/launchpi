@@ -1,5 +1,5 @@
 use tokio::{io::AsyncWrite, sync::mpsc};
-use tracing::{debug, info, trace};
+use tracing::{debug, error, info, trace};
 
 use crate::{
     drivers::streamdeck::model::{
@@ -7,7 +7,7 @@ use crate::{
     },
     identifiers::SurfaceId,
     state::AppState,
-    surfaces::managed::{Connection, ManagedSurface, SurfaceStatus},
+    surfaces::managed::{Connection, NewSurface},
 };
 
 use super::{
@@ -142,29 +142,22 @@ pub(super) fn register_network_dock_child(
         return;
     }
 
-    let active_panel_id = state
-        .surfaces
-        .ensure_default_panel_for_layout(&model.layout);
-    let child = ManagedSurface {
-        surface_id: state.surfaces.create_surface_id(),
+    let child = match state.surfaces.surface_for_model(NewSurface {
         name: model.name.to_string(),
         connection: Connection::Network {
             host: parent_host.clone(),
             port: child_port,
         },
         serial_number,
-        model: model.name.to_string(),
-        is_enabled: true,
-        status: SurfaceStatus::Connecting,
-        last_error: None,
-        layout: model.layout,
-        capabilities: crate::surfaces::defaults::stream_deck_capabilities(model),
+        model,
         brightness: parent.brightness,
-        is_display_off: false,
-        active_panel_id,
-        requested_panel_id: None,
-        open_subpanels: Vec::new(),
         parent_surface_id: Some(parent_surface_id.clone()),
+    }) {
+        Ok(child) => child,
+        Err(error) => {
+            error!(%error, "no surface was created for the dock child");
+            return;
+        }
     };
     let child = state.surfaces.add_managed_child(parent_surface_id, child);
 

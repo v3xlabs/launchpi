@@ -1,5 +1,3 @@
-use std::sync::atomic::Ordering;
-
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -7,7 +5,7 @@ use crate::{
     events::ServerEvent,
     identifiers::{PanelId, SurfaceId},
     surfaces::{
-        defaults::stream_deck_capabilities,
+        ids::IdMint,
         layout::{SurfaceCapabilities, SurfaceLayout},
         logs::SurfaceLogLevel,
         registry::SurfaceRegistry,
@@ -151,6 +149,15 @@ pub struct UpdateSurface {
     pub is_enabled: bool,
 }
 
+pub struct NewSurface<'a> {
+    pub name: String,
+    pub connection: Connection,
+    pub serial_number: Option<String>,
+    pub model: &'a StreamDeckModel,
+    pub brightness: u8,
+    pub parent_surface_id: Option<SurfaceId>,
+}
+
 /// What a USB deck was matched to.
 pub struct UsbAttachment {
     pub surface: ManagedSurface,
@@ -159,6 +166,29 @@ pub struct UsbAttachment {
 }
 
 impl SurfaceRegistry {
+    pub fn surface_for_model(&self, new: NewSurface<'_>) -> Result<ManagedSurface, String> {
+        let mut surface = ManagedSurface {
+            surface_id: self.create_surface_id()?,
+            name: new.name,
+            connection: new.connection,
+            serial_number: new.serial_number,
+            model: new.model.name.to_string(),
+            layout: new.model.layout,
+            capabilities: new.model.capabilities(),
+            active_panel_id: None,
+            requested_panel_id: None,
+            brightness: new.brightness,
+            is_display_off: false,
+            open_subpanels: Vec::new(),
+            is_enabled: true,
+            parent_surface_id: new.parent_surface_id,
+            status: SurfaceStatus::Connecting,
+            last_error: None,
+        };
+        surface.active_panel_id = surface.effective_panel(&self.panels());
+        Ok(surface)
+    }
+
     /// mDNS re-announces a service periodically, and an announcement that says exactly what the
     /// last one said is not news. Emitting `Changed` for it made the web refetch on the discovery
     /// cadence for no reason.
@@ -229,7 +259,7 @@ impl SurfaceRegistry {
             let mut managed = self.managed.write().unwrap();
             match managed.get_mut(&surface_id.0) {
                 Some(surface) => {
-                    let capabilities = stream_deck_capabilities(model);
+                    let capabilities = model.capabilities();
                     let changed = surface.model != model.name
                         || surface.layout != model.layout
                         || surface.capabilities != capabilities;
@@ -279,33 +309,25 @@ impl SurfaceRegistry {
     /// Matches a USB deck to the stored device with its serial, or creates one for it. The serial
     /// is the identity, so unplugging and plugging back in, even into another port where the
     /// kernel hands out another `/dev/hidrawN`, lands on the same surface and the same panel.
-    pub fn attach_usb(&self, serial_number: &str, model: &StreamDeckModel) -> UsbAttachment {
+    pub fn attach_usb(
+        &self,
+        serial_number: &str,
+        model: &StreamDeckModel,
+    ) -> Result<UsbAttachment, String> {
         if let Some(surface) = self.managed_by_usb_serial(serial_number) {
-            return UsbAttachment {
+            return Ok(UsbAttachment {
                 surface,
                 is_new: false,
-            };
+            });
         }
-        // Provisioning a panel takes the managed lock itself, so it happens before this takes it
-        // for writing. Two attaches for one serial then find each other under the lock below.
-        let candidate = ManagedSurface {
-            surface_id: self.create_surface_id(),
+        let candidate = self.surface_for_model(NewSurface {
             name: format!("{} {serial_number}", model.name),
             connection: Connection::Usb,
             serial_number: Some(serial_number.to_string()),
-            model: model.name.to_string(),
-            layout: model.layout,
-            capabilities: stream_deck_capabilities(model),
-            active_panel_id: self.ensure_default_panel_for_layout(&model.layout),
-            requested_panel_id: None,
+            model,
             brightness: default_brightness(),
-            is_display_off: false,
-            open_subpanels: Vec::new(),
-            is_enabled: true,
             parent_surface_id: None,
-            status: SurfaceStatus::Connecting,
-            last_error: None,
-        };
+        })?;
         let attachment = {
             let mut managed = self.managed.write().unwrap();
             match managed
@@ -328,7 +350,7 @@ impl SurfaceRegistry {
         if attachment.is_new {
             self.emit(ServerEvent::Changed);
         }
-        attachment
+        Ok(attachment)
     }
     /// Asks the USB driver to look at the plugged-in decks again, for a deck that was just
     /// enabled while its hardware was already connected.
@@ -338,11 +360,14 @@ impl SurfaceRegistry {
     pub async fn usb_scan_requested(&self) {
         self.usb_scan.notified().await;
     }
-    pub fn create_surface_id(&self) -> SurfaceId {
-        SurfaceId(format!(
-            "stream-deck-studio-{}",
-            self.next_surface_number.fetch_add(1, Ordering::Relaxed) + 1
-        ))
+    fn create_surface_id(&self) -> Result<SurfaceId, String> {
+        let managed = self.managed.read().unwrap();
+        self.surface_ids
+            .mint(|id| managed.contains_key(id))
+            .map(SurfaceId)
+    }
+    pub fn surface_id_mint(&self) -> &IdMint {
+        &self.surface_ids
     }
     pub fn remove_managed(&self, surface_id: &str) -> Option<ManagedSurface> {
         self.deactivate_children_of(&SurfaceId(surface_id.to_string()));
@@ -427,12 +452,14 @@ mod tests {
     use super::*;
     use crate::{
         drivers::streamdeck::model::{STREAM_DECK_PLUS, STREAM_DECK_XL},
-        surfaces::defaults::{default_device, default_panel},
+        identifiers::PanelId,
+        panels::{rendered_state::RgbaColor, PanelLayout},
+        surfaces::fixtures::{default_panel, studio_device},
     };
 
     /// An XL behind a dock: a network surface with a serial of its own.
     fn dock_xl(serial: &str) -> ManagedSurface {
-        let mut child = default_device(&[], None);
+        let mut child = studio_device();
         child.surface_id = SurfaceId("dock-child-1".to_string());
         child.connection = Connection::Network {
             host: "10.0.0.2".to_string(),
@@ -453,35 +480,63 @@ mod tests {
 
         // The same serial behind a dock is a network deck, not this one, and another XL with
         // another serial is a third device.
-        let usb = registry.attach_usb("A00NA33330CRSJ", &STREAM_DECK_XL);
+        let usb = registry
+            .attach_usb("A00NA33330CRSJ", &STREAM_DECK_XL)
+            .expect("attached");
         assert!(usb.is_new);
         assert_eq!(usb.surface.connection, Connection::Usb);
-        let other = registry.attach_usb("A00NA33330XXXX", &STREAM_DECK_XL);
+        let other = registry
+            .attach_usb("A00NA33330XXXX", &STREAM_DECK_XL)
+            .expect("attached");
         assert!(other.is_new);
         assert_ne!(other.surface.surface_id, usb.surface.surface_id);
         assert_eq!(registry.managed_surfaces().len(), 3);
 
         // Attaching it again, as a replug does, finds the surface it already has.
-        let again = registry.attach_usb("A00NA33330CRSJ", &STREAM_DECK_XL);
+        let again = registry
+            .attach_usb("A00NA33330CRSJ", &STREAM_DECK_XL)
+            .expect("attached");
         assert!(!again.is_new);
         assert_eq!(again.surface.surface_id, usb.surface.surface_id);
         assert_eq!(registry.managed_surfaces().len(), 3);
     }
 
     #[test]
-    fn a_new_usb_deck_is_named_by_model_and_serial_and_gets_a_panel_that_fits_its_grid() {
+    fn a_new_usb_deck_takes_a_panel_that_fits_its_grid_and_otherwise_stays_unassigned() {
         let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
 
-        let plus = registry.attach_usb("PLUS-1", &STREAM_DECK_PLUS).surface;
+        let plus = registry
+            .attach_usb("PLUS-1", &STREAM_DECK_PLUS)
+            .expect("attached")
+            .surface;
 
         assert_eq!(plus.name, "Stream Deck Plus PLUS-1");
         assert_eq!(plus.model, "Stream Deck Plus");
         assert_eq!(plus.layout, STREAM_DECK_PLUS.layout);
         assert_eq!(plus.serial_number.as_deref(), Some("PLUS-1"));
-        let panel = registry
-            .panel(&plus.active_panel_id.expect("a panel was provisioned").0)
-            .expect("the panel exists");
-        assert_eq!((panel.layout.columns, panel.layout.rows), (4, 2));
+        assert_eq!(plus.active_panel_id, None, "no panel is made up for it");
+        assert_eq!(registry.panels().len(), 1);
+        let black = RgbaColor::opaque(0, 0, 0);
+        assert!(registry
+            .active_key_renderings(&plus.surface_id)
+            .iter()
+            .all(|key| key.palette_color().as_ref() == Some(&black)));
+
+        let mut fitting = default_panel();
+        fitting.panel_id = PanelId("plus-panel".to_string());
+        fitting.layout = PanelLayout {
+            columns: 4,
+            rows: 2,
+        };
+        registry.upsert_panel(fitting).expect("the panel is valid");
+        let second = registry
+            .attach_usb("PLUS-2", &STREAM_DECK_PLUS)
+            .expect("attached")
+            .surface;
+        assert_eq!(
+            second.active_panel_id.map(|panel| panel.0).as_deref(),
+            Some("plus-panel")
+        );
     }
 
     #[test]
@@ -489,7 +544,10 @@ mod tests {
         let network = dock_xl("NETWORK-XL");
         let network_id = network.surface_id.clone();
         let registry = SurfaceRegistry::from_configuration(vec![network], vec![default_panel()]);
-        let usb = registry.attach_usb("PLUS-1", &STREAM_DECK_PLUS).surface;
+        let usb = registry
+            .attach_usb("PLUS-1", &STREAM_DECK_PLUS)
+            .expect("attached")
+            .surface;
 
         let disabled = registry.set_enabled(&usb.surface_id.0, false).unwrap();
         assert_eq!(disabled.status, SurfaceStatus::Disabled);

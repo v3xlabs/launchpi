@@ -210,8 +210,8 @@ async fn a_usb_xl_session_draws_reads_dims_and_survives_a_replug() {
     assert_eq!(again.active_panel_id, xl.active_panel_id);
     assert_eq!(
         surfaces.managed_surfaces().len(),
-        2,
-        "the default network deck and one USB XL, not a second XL"
+        1,
+        "one USB XL, not a second XL"
     );
     assert_eq!(
         saved.load(Ordering::SeqCst),

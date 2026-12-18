@@ -1169,7 +1169,7 @@ mod tests {
                 rendered_state::{ColorBinding, Layer, RenderedState},
                 PanelLayout,
             },
-            surfaces::defaults::default_panel,
+            surfaces::fixtures::default_panel,
         };
 
         let mut tab = default_panel();
@@ -1216,6 +1216,7 @@ mod tests {
             bindings::action::SubpanelPlacement,
             config::{plugins::PluginDirectory, store::Persistence},
             panels::rendered_state::RgbaColor,
+            surfaces::fixtures::registry_with_studio,
         };
 
         let home = std::env::temp_dir().join(format!("launchpi-subpanel-{}", std::process::id()));
@@ -1223,10 +1224,7 @@ mod tests {
             std::env::set_var(variable, home.join(variable));
         }
         let (persistence, _, _) = Persistence::open().await.expect("a scratch configuration");
-        let surfaces = Arc::new(SurfaceRegistry::from_configuration(
-            Vec::new(),
-            open_subpanel_key_panels(),
-        ));
+        let surfaces = Arc::new(registry_with_studio(open_subpanel_key_panels()));
         let surface_id = SurfaceId("stream-deck-studio-1".to_string());
         let (_is_active, mut commands, _brightness) = surfaces.activate(&surface_id);
         let (assets_ready, assets_ready_receiver) = mpsc::channel(1);

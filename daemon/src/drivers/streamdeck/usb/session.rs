@@ -193,7 +193,17 @@ where
         "detected USB Stream Deck"
     );
 
-    let attachment = surfaces.attach_usb(&identity.serial_number, model);
+    let attachment = match surfaces.attach_usb(&identity.serial_number, model) {
+        Ok(attachment) => attachment,
+        Err(error) => {
+            tracing::error!(
+                serial_number = identity.serial_number,
+                %error,
+                "no surface was created for the USB Stream Deck"
+            );
+            return Ok(());
+        }
+    };
     if attachment.is_new {
         on_new_surface();
     }

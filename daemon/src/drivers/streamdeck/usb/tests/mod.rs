@@ -35,7 +35,7 @@ use crate::{
         Panel, PanelLayout,
     },
     surfaces::{
-        defaults::{default_panel, studio_capabilities},
+        fixtures::default_panel,
         layout::{SurfaceLayout, SurfacePosition},
         managed::{Connection, SurfaceStatus},
         registry::SurfaceRegistry,
@@ -301,7 +301,7 @@ fn bar_panel(columns: u16, rows: u16) -> Panel {
         name: format!("Bar {columns}x{rows}"),
         layout: PanelLayout { columns, rows },
         font_family: None,
-        capabilities: studio_capabilities(),
+        capabilities: default_panel().capabilities,
         controls: vec![Control {
             control_id: ControlId("bar".to_string()),
             name: "Bar".to_string(),

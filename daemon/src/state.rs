@@ -33,9 +33,14 @@ impl AppState {
         let (persistence, devices, panels) = Persistence::open().await?;
         let persistence = Arc::new(persistence);
         let surfaces = Arc::new(SurfaceRegistry::from_configuration(devices, panels));
+        let ids = crate::config::state_directory()?.join("ids");
         surfaces
             .panel_id_mint()
-            .keep_in(crate::config::state_directory()?.join("ids").join("panel"))
+            .keep_in(ids.join("panel"))
+            .map_err(anyhow::Error::msg)?;
+        surfaces
+            .surface_id_mint()
+            .keep_in(ids.join("surface"))
             .map_err(anyhow::Error::msg)?;
         let config_directory = crate::config::config_directory()?;
         let directory = PluginDirectory::open(&config_directory)?;

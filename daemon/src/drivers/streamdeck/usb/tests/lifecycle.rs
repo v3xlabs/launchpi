@@ -158,7 +158,9 @@ async fn two_decks_with_different_serials_are_two_devices_that_do_not_hear_each_
 #[tokio::test]
 async fn a_disabled_usb_device_is_recognised_but_neither_drawn_nor_started() {
     let surfaces = registry(Vec::new());
-    let attached = surfaces.attach_usb(SERIAL, &STREAM_DECK_XL);
+    let attached = surfaces
+        .attach_usb(SERIAL, &STREAM_DECK_XL)
+        .expect("attached");
     surfaces
         .set_enabled(&attached.surface.surface_id.0, false)
         .expect("the device exists");
@@ -194,9 +196,5 @@ async fn a_deck_that_reports_no_serial_is_refused_instead_of_being_filed_under_n
         matches!(outcome, Err(SessionError::NoSerial)),
         "{outcome:?}"
     );
-    assert_eq!(
-        surfaces.managed_surfaces().len(),
-        1,
-        "only the default network deck exists"
-    );
+    assert_eq!(surfaces.managed_surfaces().len(), 0, "no deck exists");
 }

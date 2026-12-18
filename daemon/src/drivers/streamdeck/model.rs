@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::surfaces::layout::SurfaceLayout;
+use crate::surfaces::layout::{SurfaceCapabilities, SurfaceLayout};
 
 pub const ELGATO_VENDOR_ID: u16 = 0x0fd9;
 pub const STREAM_DECK_STUDIO_PRODUCT_ID: u16 = 0x00aa;
@@ -61,6 +61,16 @@ pub struct StreamDeckModel {
 impl StreamDeckModel {
     pub fn has_dial(&self, index: u8) -> bool {
         self.dials.iter().any(|dial| dial.index == index)
+    }
+
+    pub fn capabilities(&self) -> SurfaceCapabilities {
+        SurfaceCapabilities {
+            supports_color: true,
+            supports_images: true,
+            supports_text: true,
+            supports_brightness: self.supports_brightness,
+            supports_haptics: false,
+        }
     }
 
     /// The model's own face for USB rendering, or the Studio face if none is defined.

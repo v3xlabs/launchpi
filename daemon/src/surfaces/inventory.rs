@@ -71,7 +71,7 @@ impl SurfaceRegistry {
                 device,
             })
             .collect();
-        let mut panels: Vec<_> = self.panels.read().unwrap().values().cloned().collect();
+        let mut panels = self.panels();
         let recent_key_events = self
             .recent_key_events
             .read()
@@ -148,11 +148,14 @@ impl SurfaceRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{drivers::streamdeck::model::STREAM_DECK_XL, surfaces::defaults::default_panel};
+    use crate::{
+        drivers::streamdeck::model::STREAM_DECK_XL,
+        surfaces::fixtures::{default_panel, registry_with_studio},
+    };
 
     #[test]
     fn a_device_reports_its_models_dials_without_them_reaching_the_stored_device() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let inventory = registry.inventory();
         let device = inventory.devices.first().expect("the default device");
 
@@ -171,7 +174,7 @@ mod tests {
 
     #[test]
     fn a_device_whose_model_has_no_dials_reports_none() {
-        let mut device = crate::surfaces::defaults::default_device(&[], None);
+        let mut device = crate::surfaces::fixtures::studio_device();
         device.model = "Stream Deck XL".to_string();
         let registry = SurfaceRegistry::from_configuration(vec![device], vec![default_panel()]);
 
@@ -180,8 +183,10 @@ mod tests {
 
     #[test]
     fn the_api_names_how_each_device_is_connected_and_gives_usb_no_address() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
-        registry.attach_usb("A00NA33330CRSJ", &STREAM_DECK_XL);
+        let registry = registry_with_studio(vec![default_panel()]);
+        registry
+            .attach_usb("A00NA33330CRSJ", &STREAM_DECK_XL)
+            .expect("attached");
         registry.upsert_discovered(DiscoveredNetworkSurface {
             discovery_id: "studio._elg._tcp.local.".to_string(),
             name: "Stream Deck Studio".to_string(),

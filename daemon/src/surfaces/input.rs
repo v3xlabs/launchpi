@@ -196,11 +196,14 @@ mod tests {
         events::ServerEvent,
         plugins::engine::InputEvent,
         surfaces::holds::CLIENT_HOLD_LEASE,
-        surfaces::{defaults::default_panel, logs::SurfaceLogLevel},
+        surfaces::{
+            fixtures::{default_panel, registry_with_studio},
+            logs::SurfaceLogLevel,
+        },
     };
 
     fn studio_registry() -> (SurfaceRegistry, SurfaceId) {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         (registry, SurfaceId("stream-deck-studio-1".to_string()))
     }
 

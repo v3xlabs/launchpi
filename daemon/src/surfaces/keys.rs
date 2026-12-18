@@ -185,11 +185,11 @@ pub fn key_index_for(control: &Control, columns: u16) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::surfaces::defaults::default_panel;
+    use crate::surfaces::fixtures::{default_panel, registry_with_studio};
 
     #[test]
     fn a_key_press_is_handed_to_the_action_engine() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let surface_id = SurfaceId("stream-deck-studio-1".to_string());
         let mut input = registry
             .take_input_receiver()
@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn broadcasts_a_key_state_event_when_a_key_is_pressed() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let mut receiver = registry.subscribe();
         let surface_id = SurfaceId("stream-deck-studio-1".to_string());
 

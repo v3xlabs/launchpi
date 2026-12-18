@@ -207,7 +207,7 @@ mod tests {
     use super::*;
     use crate::{
         panels::rendered_state::{ColorBinding, Layer, RenderedState, ResolvedLayer},
-        surfaces::defaults::default_panel,
+        surfaces::fixtures::{default_panel, registry_with_studio},
         variables::{VariableRef, VariableValue},
     };
 
@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn an_empty_panel_key_is_rendered_black() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let surface_id = SurfaceId("stream-deck-studio-1".to_string());
         let _ = registry.activate(&surface_id);
 
@@ -264,7 +264,7 @@ mod tests {
             RgbaColor::opaque(30, 41, 59),
             false,
         );
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![panel]);
+        let registry = registry_with_studio(vec![panel]);
         let surface_id = SurfaceId("stream-deck-studio-1".to_string());
         let (_is_active, mut commands, _brightness) = registry.activate(&surface_id);
 
@@ -288,7 +288,7 @@ mod tests {
             RgbaColor::opaque(30, 41, 59),
             false,
         );
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![panel]);
+        let registry = registry_with_studio(vec![panel]);
         let surface_id = SurfaceId("stream-deck-studio-1".to_string());
         let (_is_active, mut commands, _brightness) = registry.activate(&surface_id);
         let reference = VariableRef::new("http.local", "value");
@@ -322,7 +322,7 @@ mod tests {
         panel.controls[0].default_state.layers = vec![Layer::Fill {
             color: ColorBinding::Reference("$(hass.home:light.kitchen.color)".to_string()),
         }];
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![panel]);
+        let registry = registry_with_studio(vec![panel]);
         let surface_id = SurfaceId("stream-deck-studio-1".to_string());
         let (_is_active, mut commands, _brightness) = registry.activate(&surface_id);
         let reference = VariableRef::new("hass.home", "light.kitchen.color");

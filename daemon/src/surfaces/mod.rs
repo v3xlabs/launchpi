@@ -1,8 +1,9 @@
 pub mod command;
 pub mod connection;
-pub mod defaults;
 pub mod dials;
 pub mod display;
+#[cfg(test)]
+pub mod fixtures;
 pub mod gesture;
 pub mod holds;
 pub mod ids;

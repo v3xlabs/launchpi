@@ -261,7 +261,7 @@ mod tests {
     use super::*;
     use crate::{
         identifiers::{ControlId, PanelId},
-        surfaces::defaults::default_panel,
+        surfaces::fixtures::{default_panel, registry_with_studio},
     };
 
     #[test]
@@ -307,7 +307,7 @@ mod tests {
         subpanel.layout.rows = 1;
         subpanel.controls.truncate(1);
         subpanel.controls[0].control_id = ControlId("subpanel-control".to_string());
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![root]);
+        let registry = registry_with_studio(vec![root]);
         registry.upsert_panel(subpanel).expect("subpanel is valid");
         let surface_id = SurfaceId("stream-deck-studio-1".to_string());
 

@@ -14,7 +14,6 @@ use crate::{
     surfaces::holds::Holds,
     surfaces::{
         connection::ActiveConnection,
-        defaults::default_device,
         ids::IdMint,
         keys::SurfaceKeyEvent,
         logs::SurfaceLogEntry,
@@ -26,7 +25,7 @@ use crate::{
 pub struct SurfaceRegistry {
     pub(super) discovered: RwLock<HashMap<String, DiscoveredNetworkSurface>>,
     pub(super) managed: RwLock<HashMap<String, ManagedSurface>>,
-    pub(super) panels: RwLock<HashMap<String, Panel>>,
+    pub(super) panels: RwLock<Vec<Panel>>,
     pub(super) active_connections: RwLock<HashMap<String, ActiveConnection>>,
     pub(super) key_states: RwLock<HashMap<(String, u8), bool>>,
     /// Who holds each key and dial down; `key_states` and `dial_presses` follow what it says.
@@ -52,22 +51,27 @@ pub struct SurfaceRegistry {
     input: mpsc::Sender<InputEvent>,
     input_receiver: Mutex<Option<mpsc::Receiver<InputEvent>>>,
     events: broadcast::Sender<ServerEvent>,
-    pub(super) next_surface_number: AtomicU64,
+    pub(super) surface_ids: IdMint,
     pub(super) panel_ids: IdMint,
     pub(super) next_log_sequence: AtomicU64,
 }
 
 impl SurfaceRegistry {
-    pub fn from_configuration(mut devices: Vec<ManagedSurface>, panels: Vec<Panel>) -> Self {
+    pub fn from_configuration(mut devices: Vec<ManagedSurface>, mut panels: Vec<Panel>) -> Self {
+        let mut seen_panels = HashSet::new();
+        panels.retain(|panel| {
+            let is_first = seen_panels.insert(panel.panel_id.0.clone());
+            if !is_first {
+                warn!(panel_id = %panel.panel_id.0, "a later panel repeats an id and is dropped");
+            }
+            is_first
+        });
         let mut seen_identities = HashSet::new();
         devices.retain(|device| {
             device
                 .identity()
                 .is_none_or(|identity| seen_identities.insert(identity))
         });
-        if !devices.iter().any(|device| device.is_enabled) {
-            devices.push(default_device(&devices, None));
-        }
         for device in &mut devices {
             device.active_panel_id = device.effective_panel(&panels);
             if let (None, Some(requested)) = (&device.active_panel_id, &device.requested_panel_id) {
@@ -78,18 +82,10 @@ impl SurfaceRegistry {
                 );
             }
         }
-        let next_surface_number = devices
-            .iter()
-            .filter_map(|device| {
-                device
-                    .surface_id
-                    .0
-                    .strip_prefix("stream-deck-studio-")?
-                    .parse()
-                    .ok()
-            })
-            .max()
-            .unwrap_or(0);
+        let surface_ids = IdMint::seeded(
+            "surface-",
+            devices.iter().map(|device| device.surface_id.0.as_str()),
+        );
         let panel_ids = IdMint::seeded(
             "panel-",
             panels.iter().map(|panel| panel.panel_id.0.as_str()),
@@ -103,12 +99,7 @@ impl SurfaceRegistry {
                     .map(|device| (device.surface_id.0.clone(), device))
                     .collect(),
             ),
-            panels: RwLock::new(
-                panels
-                    .into_iter()
-                    .map(|panel| (panel.panel_id.0.clone(), panel))
-                    .collect(),
-            ),
+            panels: RwLock::new(panels),
             active_connections: RwLock::default(),
             key_states: RwLock::default(),
             holds: Holds::default(),
@@ -126,7 +117,7 @@ impl SurfaceRegistry {
             input,
             input_receiver: Mutex::new(Some(input_receiver)),
             events: broadcast::channel(256).0,
-            next_surface_number: AtomicU64::new(next_surface_number),
+            surface_ids,
             panel_ids,
             next_log_sequence: AtomicU64::new(0),
         }
@@ -168,40 +159,75 @@ impl SurfaceRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{identifiers::SurfaceId, surfaces::defaults::default_panel};
+    use crate::{
+        drivers::streamdeck::model::STREAM_DECK_XL,
+        identifiers::SurfaceId,
+        panels::PanelLayout,
+        surfaces::{
+            fixtures::{default_panel, studio_device},
+            managed::{Connection, NewSurface},
+        },
+    };
 
     #[test]
-    fn creates_a_studio_device_with_the_hello_panel_active() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
-        let device = registry
-            .managed(&SurfaceId("stream-deck-studio-1".to_string()))
-            .expect("default device should exist");
+    fn no_device_is_invented_whether_none_or_only_a_disabled_one_is_configured() {
+        let none = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        assert!(none.managed_surfaces().is_empty());
+        assert!(none.inventory().devices.is_empty());
 
+        let mut disabled = studio_device();
+        disabled.is_enabled = false;
+        let only_disabled = SurfaceRegistry::from_configuration(vec![disabled], Vec::new());
         assert_eq!(
-            device.active_panel_id.as_ref().map(|id| id.0.as_str()),
-            Some("panel-1")
-        );
-        assert_eq!(
-            registry.active_key_renderings(&device.surface_id)[0]
-                .layers
+            only_disabled
+                .managed_surfaces()
                 .iter()
-                .find_map(|layer| match layer {
-                    crate::panels::rendered_state::ResolvedLayer::Text { text, .. } =>
-                        Some(text.as_str()),
-                    _ => None,
-                }),
-            Some("Hello")
+                .map(|device| device.surface_id.clone())
+                .collect::<Vec<SurfaceId>>(),
+            vec![SurfaceId("stream-deck-studio-1".to_string())]
         );
+        assert!(only_disabled.panels().is_empty());
     }
 
     #[test]
-    fn a_disabled_device_does_not_replace_the_default_studio() {
-        let mut disabled = default_device(&[], None);
-        disabled.is_enabled = false;
-        let registry = SurfaceRegistry::from_configuration(vec![disabled], vec![default_panel()]);
+    fn a_new_surface_gets_a_neutral_id_above_the_highest_old_one_and_old_ids_stay_valid() {
+        let registry = SurfaceRegistry::from_configuration(vec![studio_device()], Vec::new());
 
+        let created = registry
+            .surface_for_model(NewSurface {
+                name: "XL".to_string(),
+                connection: Connection::Usb,
+                serial_number: Some("XL-1".to_string()),
+                model: &STREAM_DECK_XL,
+                brightness: 100,
+                parent_surface_id: None,
+            })
+            .expect("a surface");
+
+        assert_eq!(created.surface_id.0, "surface-2");
         assert!(registry
-            .managed(&SurfaceId("stream-deck-studio-2".to_string()))
-            .is_some_and(|device| device.is_enabled));
+            .managed(&SurfaceId("stream-deck-studio-1".to_string()))
+            .is_some());
+    }
+
+    #[test]
+    fn a_later_panel_repeating_an_id_is_dropped_so_lookup_and_delete_see_one_panel() {
+        let first = default_panel();
+        let mut second = default_panel();
+        second.layout = PanelLayout {
+            columns: 8,
+            rows: 4,
+        };
+        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![first, second]);
+
+        assert_eq!(registry.panels().len(), 1);
+        assert_eq!(
+            registry.panel("panel-1").map(|panel| panel.layout.columns),
+            Some(16)
+        );
+
+        registry.remove_panel("panel-1");
+
+        assert!(registry.panels().is_empty());
     }
 }

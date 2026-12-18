@@ -289,7 +289,7 @@ mod tests {
     use super::*;
     use crate::{
         bindings::action::{Action, ActionBinding, ActionTrigger},
-        surfaces::defaults::default_panel,
+        surfaces::fixtures::default_panel,
     };
 
     const LEGACY_DOCUMENT: &str = r#"

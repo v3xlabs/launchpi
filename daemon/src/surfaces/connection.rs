@@ -176,11 +176,11 @@ impl SurfaceRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::surfaces::defaults::default_panel;
+    use crate::surfaces::fixtures::{default_panel, registry_with_studio};
 
     #[test]
     fn clearing_connection_input_cancels_the_surface_hold_state() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let surface_id = registry.managed_surfaces()[0].surface_id.clone();
         let mut input = registry.take_input_receiver().unwrap();
 
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_replaced_connection_cannot_release_the_one_that_replaced_it() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let surface_id = registry.managed_surfaces()[0].surface_id.clone();
 
         let (first, _first_commands, _first_brightness) = registry.activate(&surface_id);

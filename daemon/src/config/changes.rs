@@ -298,7 +298,8 @@ fn exported_plugin(
 mod tests {
     use super::*;
     use crate::surfaces::{
-        defaults::default_panel, managed::SurfaceStatus, registry::SurfaceRegistry,
+        fixtures::{default_panel, registry_with_studio},
+        managed::SurfaceStatus,
     };
 
     fn value(name: &str, value: &str) -> Entry {
@@ -358,7 +359,7 @@ mod tests {
 
     #[test]
     fn runtime_state_of_a_device_is_not_a_change() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let device = registry.managed_surfaces().remove(0);
         let mut running = device.clone();
         running.status = SurfaceStatus::Unavailable;

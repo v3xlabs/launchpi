@@ -242,14 +242,11 @@ pub(super) fn percent_from_segments(lit_segments: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        identifiers::PanelId,
-        surfaces::defaults::{default_device, default_panel},
-    };
+    use crate::surfaces::fixtures::{default_panel, registry_with_studio, studio_device};
 
     #[test]
     fn a_dial_turn_moves_one_ring_segment_per_detent_and_clamps() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let surface_id = SurfaceId("stream-deck-studio-1".to_string());
         // The default panel starts both dials at 100%, so a full ring.
         assert_eq!(registry.active_dial_rings(&surface_id)[0].2, 24);
@@ -275,7 +272,7 @@ mod tests {
     fn a_dial_the_panel_does_not_declare_stays_dark_and_does_not_turn() {
         let mut panel = default_panel();
         panel.dials.retain(|dial| dial.index == 0);
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![panel]);
+        let registry = registry_with_studio(vec![panel]);
         let surface_id = SurfaceId("stream-deck-studio-1".to_string());
 
         registry.record_dial_turn(&surface_id, 1, -4);
@@ -286,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_surface_whose_model_has_no_dials_ignores_the_panel_dials_and_the_knobs() {
-        let mut device = default_device(&[], Some(PanelId("panel-1".to_string())));
+        let mut device = studio_device();
         device.model = "Stream Deck XL".to_string();
         let surface_id = device.surface_id.clone();
         let registry = SurfaceRegistry::from_configuration(vec![device], vec![default_panel()]);
@@ -302,7 +299,7 @@ mod tests {
 
     #[test]
     fn reports_dial_presses_and_releases_once_per_edge() {
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![default_panel()]);
+        let registry = registry_with_studio(vec![default_panel()]);
         let surface_id = SurfaceId("stream-deck-studio-1".to_string());
 
         assert!(registry.record_dial_press(&surface_id, 0, true));
