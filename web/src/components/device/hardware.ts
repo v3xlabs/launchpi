@@ -29,6 +29,7 @@ export type KeyGrid = {
   capRadiusMm: number;
   /** The dark recess around a cap, the space the cap travels into when pressed. */
   wellMm: number;
+  wellFinish: string;
   /** Extra space after this column, for decks that split their keys into two groups. */
   groupAfterColumn: number | null;
   groupGapMm: number;
@@ -37,6 +38,9 @@ export type KeyGrid = {
 export type RackEars = {
   widthMm: number;
   cornerRadiusMm: number;
+  leftFinish: string;
+  rightFinish: string;
+  chassisFinish: string;
   /** Slot centres on the left ear; the right ear mirrors them. */
   slots: Array<{ xMm: number; yMm: number; }>;
   slotWidthMm: number;
@@ -48,11 +52,11 @@ export type DeckHardware = {
   widthMm: number;
   heightMm: number;
   /** The front plate. On a rack device it sits between the ears; otherwise it is the whole body. */
-  plate: MmRect;
+  plate: MmRect & { finish: string | null; };
   plateRadiusMm: number;
   ears: RackEars | null;
   /** Recessed panels behind the dials. */
-  insets: MmRect[];
+  insets: Array<MmRect & { finish: string; }>;
   insetRadiusMm: number;
   keys: KeyGrid;
   dials: Array<{ index: number; xMm: number; yMm: number; }>;
@@ -190,12 +194,22 @@ const streamDeckStudio: DeckHardware = {
   kind: "deck",
   widthMm: 482.6,
   heightMm: 44.45,
-  plate: { xMm: studioEarMm, yMm: studioPlateTopMm, widthMm: 447, heightMm: 43.7 },
+  // Elgato Stream Deck Studio, TimeToStreamline_Desktop.png.
+  plate: {
+    xMm: studioEarMm,
+    yMm: studioPlateTopMm,
+    widthMm: 447,
+    heightMm: 43.7,
+    finish: "linear-gradient(transparent, #0002), linear-gradient(90deg, #090909 0.14%, #373737 0.35%, #414141 42% 99.65%, #090909 99.86%)",
+  },
   // Square where it meets the ears in the render; measured 1.8 mm at the ears' outer corners.
   plateRadiusMm: 1.8,
   ears: {
     widthMm: studioEarMm,
     cornerRadiusMm: 1.8,
+    leftFinish: "linear-gradient(#363636, #313131)",
+    rightFinish: "linear-gradient(#404040, #3a3a3a)",
+    chassisFinish: "linear-gradient(#757575, #282828)",
     slots: [{ xMm: 8.75, yMm: 6.35 }, { xMm: 8.75, yMm: 38.1 }],
     // Measured: stadium-shaped slots in the render's alpha channel.
     slotWidthMm: 10.8,
@@ -203,8 +217,8 @@ const streamDeckStudio: DeckHardware = {
   },
   // Measured: the recessed panel behind each dial, 43.6 by 38.2 mm, 21.1 mm from the left edge.
   insets: [
-    { xMm: 21.1, yMm: studioInsetTopMm, widthMm: 43.6, heightMm: studioInsetHeightMm },
-    { xMm: 482.6 - 21.1 - 43.6, yMm: studioInsetTopMm, widthMm: 43.6, heightMm: studioInsetHeightMm },
+    { xMm: 21.1, yMm: studioInsetTopMm, widthMm: 43.6, heightMm: studioInsetHeightMm, finish: "linear-gradient(#404040, #393939)" },
+    { xMm: 482.6 - 21.1 - 43.6, yMm: studioInsetTopMm, widthMm: 43.6, heightMm: studioInsetHeightMm, finish: "linear-gradient(#4b4b4b, #444444)" },
   ],
   insetRadiusMm: 2,
   keys: {
@@ -222,6 +236,7 @@ const streamDeckStudio: DeckHardware = {
     capRadiusMm: 3.2,
     // Measured: the shadow ring around a cap is 19.6 by 15.9 mm.
     wellMm: 0.4,
+    wellFinish: "linear-gradient(#828587, #171819 20%, #a1a5a6 48%, #141414 80%, #171717)",
     groupAfterColumn: 7,
     groupGapMm: 3.8,
   },
@@ -273,7 +288,14 @@ const streamDeckXl: DeckHardware = {
   kind: "deck",
   widthMm: 182,
   heightMm: 112,
-  plate: { xMm: 0, yMm: 0, widthMm: 182, heightMm: 112 },
+  // Elgato Stream Deck XL, Device_shot_03 and Device_Shot_No_Cable_02.
+  plate: {
+    xMm: 0,
+    yMm: 0,
+    widthMm: 182,
+    heightMm: 112,
+    finish: "linear-gradient(172deg, #111013, #19181c 55%, #252329)",
+  },
   // Measured: a circle fit to the body's bottom corners.
   plateRadiusMm: 4.7,
   ears: null,
@@ -293,6 +315,7 @@ const streamDeckXl: DeckHardware = {
     capHeightMm: 16,
     capRadiusMm: 3.2,
     wellMm: 0.4,
+    wellFinish: "linear-gradient(#38343b, #100f13 22% 78%, #38373d)",
     groupAfterColumn: null,
     groupGapMm: 0,
   },
@@ -364,6 +387,7 @@ export const plainHardware = (columns: number, rows: number, dials: DialPlacemen
   const halfCapMm = streamDeckXl.keys.capWidthMm / 2;
   const keys = {
     ...streamDeckXl.keys,
+    wellFinish: "#08080a",
     columns,
     rows,
     firstCentreXMm: plainMarginMm + halfCapMm - minColumn * streamDeckXl.keys.pitchXMm,
@@ -376,7 +400,7 @@ export const plainHardware = (columns: number, rows: number, dials: DialPlacemen
     ...streamDeckXl,
     widthMm,
     heightMm,
-    plate: { xMm: 0, yMm: 0, widthMm, heightMm },
+    plate: { xMm: 0, yMm: 0, widthMm, heightMm, finish: null },
     keys,
     dials: centres.map(centre => ({
       index: centre.index,

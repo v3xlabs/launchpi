@@ -80,6 +80,7 @@ export const DeviceDrawing: Component<DeviceDrawingProperties> = (properties) =>
           frame().originYMm,
         ),
         "border-radius": mm(keys.capRadiusMm + keys.wellMm),
+        "background": keys.wellFinish,
       },
       cap: { kind: "screen", style: { "inset": mm(keys.wellMm), "border-radius": mm(keys.capRadiusMm) } },
     };
@@ -106,6 +107,7 @@ export const DeviceDrawing: Component<DeviceDrawingProperties> = (properties) =>
           class="device-body"
           style={{
             "--mm": scale(),
+            "background": ears()?.chassisFinish,
             "width": mm(frame().widthMm),
             "height": mm(frame().heightMm),
             "border-radius": mm(ears()?.cornerRadiusMm ?? deck()?.plateRadiusMm ?? launchpad()?.radiusMm ?? 0),
@@ -125,6 +127,7 @@ export const DeviceDrawing: Component<DeviceDrawingProperties> = (properties) =>
                           class="device-ear"
                           style={{
                             ...placed({ xMm: earXMm, yMm: 0, widthMm: ears().widthMm, heightMm: deck().heightMm }, 0, 0),
+                            "--finish": side() === 0 ? ears().leftFinish : ears().rightFinish,
                             "border-radius": side() === 0
                               ? `${mm(ears().cornerRadiusMm)} 0 0 ${mm(ears().cornerRadiusMm)}`
                               : `0 ${mm(ears().cornerRadiusMm)} ${mm(ears().cornerRadiusMm)} 0`,
@@ -154,8 +157,10 @@ export const DeviceDrawing: Component<DeviceDrawingProperties> = (properties) =>
                 </Show>
                 <div
                   class="device-plate"
+                  classList={{ "device-coated": deck().plate.finish !== null }}
                   style={{
                     ...placed(deck().plate, frame().originXMm, frame().originYMm),
+                    "--finish": deck().plate.finish ?? undefined,
                     "border-radius": ears() === null ? mm(deck().plateRadiusMm) : "0",
                   }}
                 />
@@ -165,6 +170,7 @@ export const DeviceDrawing: Component<DeviceDrawingProperties> = (properties) =>
                       class="device-inset"
                       style={{
                         ...placed(inset, frame().originXMm, frame().originYMm),
+                        "--finish": inset.finish,
                         "border-radius": mm(deck().insetRadiusMm),
                       }}
                     />
