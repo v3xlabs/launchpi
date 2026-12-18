@@ -114,6 +114,8 @@ const markElement = (mark: DeviceMark): JSX.Element => {
       );
     }
     case "path": {
+      if ("fill" in mark) return <path d={mark.d} fill={mark.fill} />;
+
       return (
         <path
           d={mark.d}
@@ -184,11 +186,10 @@ const markElement = (mark: DeviceMark): JSX.Element => {
   }
 };
 
-/** Print on a Launchpad's top face, drawn in millimetres over the whole body. */
-export const PrintedMarks: Component<{ widthMm: number; heightMm: number; marks: DeviceMark[]; }> = properties => (
+export const PrintedMarks: Component<{ viewBox: string; marks: DeviceMark[]; }> = properties => (
   <svg
     class="device-print"
-    viewBox={`0 0 ${properties.widthMm} ${properties.heightMm}`}
+    viewBox={properties.viewBox}
     font-family={fontFamily}
     aria-hidden="true"
   >

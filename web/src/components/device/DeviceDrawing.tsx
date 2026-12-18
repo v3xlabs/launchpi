@@ -4,6 +4,7 @@ import { DeckHardware, gridOf, Hardware, keyCentreMm } from "./hardware";
 import { KeySlot } from "./KeyFace";
 import { LaunchpadBody } from "./LaunchpadBody";
 import { mm, placed } from "./mm";
+import { PrintedMarks } from "./PrintedMarks";
 
 /** CSS has 96 px per inch, so this scale draws a device at its real size. */
 const lifeSizePxPerMm = 96 / 25.4;
@@ -169,6 +170,10 @@ export const DeviceDrawing: Component<DeviceDrawingProperties> = (properties) =>
                     />
                   )}
                 </For>
+                <PrintedMarks
+                  viewBox={`${frame().originXMm} ${frame().originYMm} ${frame().widthMm} ${frame().heightMm}`}
+                  marks={deck().marks}
+                />
                 <Index each={Array.from({ length: gridOf(deck()).columns * gridOf(deck()).rows }, (_, index) => index)}>
                   {keyIndex => properties.renderKey(() => keySlot(deck(), keyIndex()))}
                 </Index>

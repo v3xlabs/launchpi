@@ -16,6 +16,7 @@ export const LaunchpadBody: Component<{
   hardware: LaunchpadHardware;
   renderKey: (slot: Accessor<KeySlot>) => JSX.Element;
 }> = (properties) => {
+  const viewBox = () => `0 0 ${properties.hardware.widthMm} ${properties.hardware.heightMm}`;
   const slotOf = (key: LaunchpadKey): KeySlot => {
     const clipPath = key.chamfer === null
       ? undefined
@@ -47,9 +48,9 @@ export const LaunchpadBody: Component<{
           "background": `linear-gradient(to bottom, ${properties.hardware.plateTop}, ${properties.hardware.plateBottom})`,
         }}
       />
-      <PrintedMarks widthMm={properties.hardware.widthMm} heightMm={properties.hardware.heightMm} marks={properties.hardware.marksUnder} />
+      <PrintedMarks viewBox={viewBox()} marks={properties.hardware.marksUnder} />
       <For each={properties.hardware.keys}>{key => properties.renderKey(() => slotOf(key))}</For>
-      <PrintedMarks widthMm={properties.hardware.widthMm} heightMm={properties.hardware.heightMm} marks={properties.hardware.marks} />
+      <PrintedMarks viewBox={viewBox()} marks={properties.hardware.marks} />
     </>
   );
 };
