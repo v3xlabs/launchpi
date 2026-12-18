@@ -342,15 +342,8 @@ const LiveStage: Component<DeviceStageProperties> = (properties) => {
           </Show>
         </div>
       </section>
-      <div class="device-hint">
-        <span>
-          <Show when={canPress()} fallback="Keys can be pressed here once the device is connected and enabled.">
-            {(deck()?.dials.length ?? 0) > 0
-              ? "Click a key to press it. Scroll or drag a dial to turn it, click it to push."
-              : "Click a key to press it."}
-          </Show>
-        </span>
-        <Show when={deck()?.ears}>
+      <Show when={deck()?.ears}>
+        <div class="device-hint justify-end">
           <button
             type="button"
             class="toggle-chip"
@@ -359,8 +352,8 @@ const LiveStage: Component<DeviceStageProperties> = (properties) => {
           >
             Rack ears
           </button>
-        </Show>
-      </div>
+        </div>
+      </Show>
     </div>
   );
 };

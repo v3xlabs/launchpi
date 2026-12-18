@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/solid-router";
 import { FiBox, FiGrid, FiHardDrive, FiMoon, FiSliders, FiSun } from "solid-icons/fi";
-import { Component, createEffect, createSignal, For, JSX, Match, Show, Switch } from "solid-js";
+import { Component, createEffect, createMemo, createSignal, For, JSX, Match, Show, Switch } from "solid-js";
 
 import { connectionKindLabels, Device, displayName } from "../api/inventory";
 import { useInventory } from "../context/InventoryContext";
@@ -72,31 +72,55 @@ const NavItem: Component<NavItemProperties> = properties => (
   </Link>
 );
 
-const TreeItem: Component<{ device: Device; }> = properties => (
+const TreeItem: Component<{ device: Device; via?: Device | null; isNameShared?: boolean; }> = properties => (
   <Link to="/devices/$surfaceId" params={{ surfaceId: properties.device.surface_id }} class="tree-item">
     <span class="min-w-0 flex-1 truncate">{displayName(properties.device.name)}</span>
-    <span class="shrink-0 text-xs text-muted">
-      {connectionKindLabels[properties.device.connection_kind]}
-    </span>
+    <Show when={properties.isNameShared}>
+      <span class="min-w-0 max-w-[35%] truncate text-xs text-muted">
+        {properties.via ? displayName(properties.via.name) : connectionKindLabels[properties.device.connection_kind]}
+      </span>
+    </Show>
     <StatusDot status={properties.device.status} />
   </Link>
 );
 
 const DeviceTree: Component = () => {
   const store = useInventory();
+  const entries = createMemo(() => deviceTree(store.inventory().devices));
+  const sharedNames = createMemo(() => {
+    const seen = new Set<string>();
+    const shared = new Set<string>();
+
+    for (const entry of entries()) {
+      if (entry.kind !== "device") continue;
+
+      const name = displayName(entry.device.name);
+
+      if (seen.has(name)) shared.add(name);
+      else seen.add(name);
+    }
+
+    return shared;
+  });
 
   return (
     <Show when={store.inventory().devices.length > 0}>
       <div class="tree">
-        <For each={deviceTree(store.inventory().devices)}>
+        <For each={entries()}>
           {entry => (
             <Switch>
               <Match when={entry.kind === "device" && entry}>
-                {deviceEntry => <TreeItem device={deviceEntry().device} />}
+                {deviceEntry => (
+                  <TreeItem
+                    device={deviceEntry().device}
+                    via={deviceEntry().via}
+                    isNameShared={sharedNames().has(displayName(deviceEntry().device.name))}
+                  />
+                )}
               </Match>
               <Match when={entry.kind === "group" && entry}>
                 {group => (
-                  <div role="group" aria-label={displayName(group().link.name)} class="grid gap-0.5">
+                  <div role="group" aria-label={displayName(group().link.name)} class="grid grid-cols-[minmax(0,1fr)] gap-0.5">
                     <span class="tree-group-label">{displayName(group().link.name)}</span>
                     <For each={group().children}>{child => <TreeItem device={child} />}</For>
                   </div>

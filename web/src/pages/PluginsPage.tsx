@@ -18,7 +18,7 @@ import {
 } from "../api/plugins";
 import { ConfigFieldInput } from "../components/fields";
 import { CopyConfigItems, MenuItem, MenuSeparator, OverflowMenu } from "../components/Menu";
-import { MetaSeparator, PageHeader } from "../components/PageHeader";
+import { PageHeader } from "../components/PageHeader";
 import { StatusLabel } from "../components/StatusDot";
 import { useInventory } from "../context/InventoryContext";
 import { AddPluginDialog } from "../dialogs/AddPluginDialog";
@@ -253,7 +253,6 @@ const InstanceDetail: Component<{ integrationId: string; }> = (properties) => {
             meta={(
               <>
                 <StatusLabel status={statusTone(found().status)} label={statusLabel(found().status)} />
-                <MetaSeparator />
                 <code class="mono">{found().integration_id}</code>
               </>
             )}

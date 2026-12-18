@@ -17,7 +17,7 @@ import { hardwareFor } from "../components/device/hardware";
 import { DeviceDisplayControls } from "../components/DeviceDisplayControls";
 import { DeviceImage } from "../components/DeviceImage";
 import { CopyConfigItems, MenuItem, MenuSeparator, OverflowMenu } from "../components/Menu";
-import { MetaSeparator, PageHeader } from "../components/PageHeader";
+import { PageHeader } from "../components/PageHeader";
 import { StatusLabel } from "../components/StatusDot";
 import { useInventory } from "../context/InventoryContext";
 import { AddDeviceDialog } from "../dialogs/AddDeviceDialog";
@@ -67,25 +67,7 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
         meta={(
           <>
             <StatusLabel status={properties.device.status} />
-            <MetaSeparator />
             <span>{connectionKindLabels[properties.device.connection_kind]}</span>
-            <Show when={parent()}>
-              {entry => (
-                <>
-                  <MetaSeparator />
-                  <span>
-                    {"via "}
-                    <Link
-                      to="/devices/$surfaceId"
-                      params={{ surfaceId: entry().surface_id }}
-                      class="text-soft transition-colors hover:text-slate-900 dark:hover:text-slate-100"
-                    >
-                      {displayName(entry().name)}
-                    </Link>
-                  </span>
-                </>
-              )}
-            </Show>
           </>
         )}
         actions={(
@@ -123,10 +105,7 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
           )}
         </Show>
         <div class="surface">
-          <Show
-            when={deviceGridLayout(properties.device.layout)}
-            fallback={<p class="empty">No keys of its own. Keys belong to the Stream Deck attached to it.</p>}
-          >
+          <Show when={deviceGridLayout(properties.device.layout)}>
             <div class="flex items-center gap-3 px-4 py-3">
               <label class="flex min-w-0 items-center gap-3">
                 <span class="font-medium text-soft">Panel</span>
@@ -160,7 +139,7 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
                 )}
               </Show>
             </div>
-            <Show when={activePanel()} fallback={<p class="empty">No panel on this device.</p>}>
+            <Show when={activePanel()}>
               {panel => (
                 <Show when={hardwareFor(properties.device)}>
                   {hardware => <DeviceStage device={properties.device} panel={panel()} hardware={hardware()} />}
@@ -170,7 +149,7 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
           </Show>
 
           <Show when={children().length > 0}>
-            <div class="rows border-t border-hairline">
+            <div classList={{ "rows border-hairline": true, "border-t": !!deviceGridLayout(properties.device.layout) }}>
               <For each={children()}>{child => <DeviceRow device={child} />}</For>
             </div>
           </Show>
@@ -205,11 +184,15 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
                 {dock => (
                   <>
                     <dt class="text-muted">Via</dt>
-                    <dd class="flex min-w-0 flex-wrap items-center gap-x-2 text-soft">
-                      <span>{displayName(dock().name)}</span>
-                      <MetaSeparator />
+                    <dd class="flex min-w-0 flex-wrap items-center gap-x-4 text-soft">
+                      <Link
+                        to="/devices/$surfaceId"
+                        params={{ surfaceId: dock().surface_id }}
+                        class="transition-colors hover:text-slate-900 dark:hover:text-slate-100"
+                      >
+                        {displayName(dock().name)}
+                      </Link>
                       <StatusLabel status={dock().status} />
-                      <MetaSeparator />
                       <span class="tabular-nums">{`${dock().host}:${dock().port}`}</span>
                     </dd>
                   </>
@@ -281,10 +264,12 @@ const DeviceLog: Component<{ surfaceId: string; }> = (properties) => {
     <section>
       <div class="section-head">
         <h2 class="label-sm">Activity</h2>
-        <span class="ml-auto text-muted tabular-nums">{countOf(store.logsFor(properties.surfaceId).length, "event")}</span>
+        <Show when={rows().length > 0}>
+          <span class="ml-auto text-muted tabular-nums">{countOf(store.logsFor(properties.surfaceId).length, "event")}</span>
+        </Show>
       </div>
       <div class="surface overflow-hidden">
-        <Show when={rows().length > 0} fallback={<p class="empty">No events yet.</p>}>
+        <Show when={rows().length > 0} fallback={<p class="empty">No events</p>}>
           <div class="log" ref={element => (container = element)} onScroll={onScroll}>
             <Index each={rows()}>
               {row => (
@@ -304,11 +289,32 @@ const DeviceLog: Component<{ surfaceId: string; }> = (properties) => {
   );
 };
 
+const RowText: Component<{ name: string; host?: string | null; connection?: string; title?: string; }> = properties => (
+  <span class="min-w-0 flex-1" title={properties.title}>
+    <span class="row-title block">{properties.name}</span>
+    <span class="row-meta flex flex-wrap gap-x-4">
+      <Show when={properties.host}>
+        <span class="truncate tabular-nums">{properties.host}</span>
+      </Show>
+      <Show when={properties.connection}>
+        <span class="truncate">{properties.connection}</span>
+      </Show>
+    </span>
+  </span>
+);
+
 const DeviceRow: Component<{ device: Device; via?: Device | null; isChild?: boolean; }> = (properties) => {
   const store = useInventory();
   const name = () => displayName(properties.device.name);
   const activePanel = () =>
     store.inventory().panels.find(panel => panel.panel_id === properties.device.active_panel_id) ?? null;
+  const connection = () => {
+    if (properties.via) return displayName(properties.via.name);
+
+    if (properties.device.parent_surface_id === null) return connectionKindLabels[properties.device.connection_kind];
+
+    return undefined;
+  };
 
   return (
     <div classList={{ "@container row transition-colors hover:bg-raised/60": true, "pl-10": properties.isChild }}>
@@ -318,29 +324,7 @@ const DeviceRow: Component<{ device: Device; via?: Device | null; isChild?: bool
         class="flex min-w-0 flex-1 items-center gap-4"
       >
         <DeviceImage model={properties.device.model} class="h-9 w-14 @max-md:hidden" />
-        <span class="min-w-0 flex-1">
-          <span class="row-title block">{name()}</span>
-          <span class="row-meta block">
-            <Show when={properties.device.model !== name()}>
-              {properties.device.model}
-              <Show when={properties.device.host}>
-                {" "}
-                <MetaSeparator />
-                {" "}
-              </Show>
-            </Show>
-            {properties.device.host}
-            <Show when={properties.via}>
-              {dock => (
-                <>
-                  {" "}
-                  <MetaSeparator />
-                  {` via ${displayName(dock().name)}`}
-                </>
-              )}
-            </Show>
-          </span>
-        </span>
+        <RowText name={name()} host={properties.device.host} connection={connection()} />
         <span class="w-28 shrink-0 @max-md:w-auto">
           <StatusLabel status={properties.device.status} />
         </span>
@@ -390,13 +374,12 @@ const DiscoveredRow: Component<{ discovered: DiscoveredDevice; }> = (properties)
   return (
     <div class="row">
       <DeviceImage model={properties.discovered.model} class="h-9 w-14" />
-      <span
-        class="min-w-0 flex-1"
+      <RowText
+        name={displayName(properties.discovered.name)}
+        host={properties.discovered.host}
+        connection={connectionKindLabels[properties.discovered.connection_kind]}
         title={properties.discovered.serial_number === null ? undefined : `Serial ${properties.discovered.serial_number}`}
-      >
-        <span class="row-title block">{displayName(properties.discovered.name)}</span>
-        <span class="row-meta block">{properties.discovered.host}</span>
-      </span>
+      />
       <button
         type="button"
         class="secondary-button"
@@ -424,21 +407,6 @@ const DevicesOverview: Component = () => {
       <PageHeader
         mark={<FiHardDrive class="size-5" />}
         title="Devices"
-        meta={(
-          <>
-            <span>
-              <span class="tabular-nums">
-                {entries().reduce((count, entry) => count + (entry.kind === "device" ? 1 : entry.children.length), 0)}
-              </span>
-              {" added"}
-            </span>
-            <MetaSeparator />
-            <span>
-              <span class="tabular-nums">{discovered().length}</span>
-              {" on your network"}
-            </span>
-          </>
-        )}
         actions={(
           <>
             <AddDeviceDialog />
@@ -447,11 +415,8 @@ const DevicesOverview: Component = () => {
         )}
       />
       <section>
-        <div class="section-head">
-          <h2 class="label-sm">Added</h2>
-        </div>
         <div class="surface rows overflow-hidden">
-          <Show when={entries().length > 0} fallback={<p class="empty">No devices yet.</p>}>
+          <Show when={entries().length > 0} fallback={<p class="empty">No devices</p>}>
             <For each={entries()}>
               {entry => (
                 <Switch>
@@ -472,28 +437,18 @@ const DevicesOverview: Component = () => {
           </Show>
         </div>
       </section>
-      <section>
-        <div class="section-head">
-          <h2 class="label-sm">On your network</h2>
-          <span class="ml-auto inline-flex items-center gap-1.5 text-muted" role="status">
-            <Show when={store.inventory().config.discovery} fallback="Discovery is off">
-              <span class="relative inline-flex size-2">
-                <span class="absolute inline-flex size-2 animate-ping rounded-full bg-emerald-500 opacity-60" />
-                <span class="status-dot size-2 bg-emerald-500" />
-              </span>
-              Listening for devices
+      <Show when={store.inventory().config.discovery}>
+        <section>
+          <div class="section-head">
+            <h2 class="label-sm">On your network</h2>
+          </div>
+          <div class="surface rows overflow-hidden">
+            <Show when={discovered().length > 0} fallback={<p class="empty">No devices found</p>}>
+              <For each={discovered()}>{entry => <DiscoveredRow discovered={entry} />}</For>
             </Show>
-          </span>
-        </div>
-        <div class="surface rows overflow-hidden">
-          <Show
-            when={discovered().length > 0}
-            fallback={<p class="empty">No devices found yet. A dock on another subnet needs Add.</p>}
-          >
-            <For each={discovered()}>{entry => <DiscoveredRow discovered={entry} />}</For>
-          </Show>
-        </div>
-      </section>
+          </div>
+        </section>
+      </Show>
     </>
   );
 };

@@ -5,7 +5,6 @@ import { DialPlacement, GridLayout, Panel, PanelDial, RgbaColor } from "../api/i
 import { toHex } from "../utils/rendered";
 import { DialIndicator } from "./DialIndicator";
 import { ColorField } from "./fields";
-import { MetaSeparator } from "./PageHeader";
 
 export const newDialColor: RgbaColor = { red: 30, green: 41, blue: 59, alpha: 255 };
 
@@ -104,9 +103,8 @@ export const DialEditor: Component<{
             level={properties.dial.level}
           />
         </div>
-        <p class="mono flex items-center gap-2">
+        <p class="mono flex items-center gap-4">
           {toHex(properties.dial.color, "unset")}
-          <MetaSeparator />
           <span>
             {properties.dial.level}
             %

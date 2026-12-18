@@ -14,15 +14,11 @@ export const PageHeader: Component<{
     <div class="min-w-0 flex-[1_1_12rem]">
       <h1 class="flex min-w-0 items-center gap-2 text-lg font-semibold">{properties.title}</h1>
       <Show when={properties.meta}>
-        <p class="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-muted">{properties.meta}</p>
+        <p class="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-4 text-muted">{properties.meta}</p>
       </Show>
     </div>
     <Show when={properties.actions}>
       <div class="ml-auto flex shrink-0 items-center gap-2">{properties.actions}</div>
     </Show>
   </div>
-);
-
-export const MetaSeparator: Component = () => (
-  <span class="mx-1 inline-block size-1 shrink-0 rounded-full bg-slate-300 align-middle dark:bg-slate-600" aria-hidden="true" />
 );

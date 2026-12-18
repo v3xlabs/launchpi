@@ -60,11 +60,11 @@
   .sidebar { @apply sticky top-0 z-20 h-dvh border-r border-hairline bg-surface; }
   .sidebar-content { @apply flex h-full flex-col overflow-hidden; }
   .sidebar-brand { @apply flex h-13 shrink-0 items-center gap-2 px-4 text-sm font-semibold tracking-tight whitespace-nowrap; }
-  .sidebar-nav { @apply grid min-h-0 content-start gap-0.5 overflow-x-hidden overflow-y-auto px-2; }
+  .sidebar-nav { @apply grid min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-0.5 overflow-x-hidden overflow-y-auto px-2; }
   .nav-item { @apply flex h-8 shrink-0 items-center gap-3 rounded-control px-3 whitespace-nowrap text-slate-600 transition-colors hover:bg-raised hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100; }
   .nav-item[data-status="active"], .tree-item[data-status="active"] { @apply bg-raised font-medium text-slate-900 dark:text-slate-100; }
   /* The guide joins a device to the section it belongs to. */
-  .tree { @apply relative ml-5 grid gap-0.5 py-0.5 pl-2 before:absolute before:inset-y-1 before:left-0 before:w-px before:bg-hairline before:content-['']; }
+  .tree { @apply relative ml-5 grid grid-cols-[minmax(0,1fr)] gap-0.5 py-0.5 pl-2 before:absolute before:inset-y-1 before:left-0 before:w-px before:bg-hairline before:content-['']; }
   .tree-item { @apply flex h-7 items-center gap-2 rounded-md px-2 whitespace-nowrap text-slate-600 transition-colors hover:bg-raised hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100; }
   .tree-group-label { @apply truncate px-2 pt-1 text-xs font-medium text-slate-500 dark:text-slate-400; }
   .sidebar-foot { @apply mt-auto grid gap-2 border-t border-hairline p-2; }

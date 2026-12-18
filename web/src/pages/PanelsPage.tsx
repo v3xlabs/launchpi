@@ -15,7 +15,7 @@ import {
 } from "../api/inventory";
 import { InfoTip } from "../components/InfoTip";
 import { CopyConfigItems, MenuItem, MenuSeparator, OverflowMenu } from "../components/Menu";
-import { MetaSeparator, PageHeader } from "../components/PageHeader";
+import { PageHeader } from "../components/PageHeader";
 import { PanelInspector, PanelSelection } from "../components/PanelInspector";
 import { PanelStage, PanelThumbnail } from "../components/PanelPreview";
 import { StatusLabel } from "../components/StatusDot";
@@ -45,7 +45,6 @@ const PanelSize: Component<{ panel: Panel; }> = properties => (
   <>
     <span class="tabular-nums">{layoutLabel(properties.panel.layout)}</span>
     <Show when={properties.panel.dials.length > 0}>
-      <MetaSeparator />
       <span class="tabular-nums">{countOf(properties.panel.dials.length, "dial")}</span>
     </Show>
   </>
@@ -286,7 +285,6 @@ export const PanelsPage: Component<{ panelId?: string; }> = (properties) => {
                 <>
                   <PanelSize panel={panel()} />
                   <Show when={assignedDevices().length > 0}>
-                    <MetaSeparator />
                     <span class="inline-flex min-w-0 items-center gap-1.5">
                       On
                       <DeviceNames devices={assignedDevices()} />
@@ -414,7 +412,7 @@ const PanelTile: Component<{ panel: Panel; }> = (properties) => {
       <div class="flex items-center gap-3">
         <span class="min-w-0 flex-1">
           <span class="row-title block">{properties.panel.name}</span>
-          <span class="flex items-center gap-2 text-muted">
+          <span class="flex items-center gap-4 text-muted">
             <PanelSize panel={properties.panel} />
           </span>
         </span>
