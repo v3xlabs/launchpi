@@ -4,11 +4,14 @@ use crate::{
     identifiers::{IntegrationId, SurfaceId},
     panels::{
         control::Control,
-        rendered_state::{ColorBinding, Layer, RenderedState, ValueBinding},
+        rendered_state::{ColorBinding, Layer, RenderedState, RgbaColor, ValueBinding},
         Panel,
     },
     plugins::plugin::Subscription,
-    surfaces::keys::key_index_for,
+    surfaces::{
+        keys::key_index_for,
+        problems::{ConfigProblem, ConfigProblemKind},
+    },
     variables::{template, VariableRef},
 };
 
@@ -24,6 +27,7 @@ pub struct RenderTarget {
 pub struct DependencyIndex {
     by_variable: HashMap<VariableRef, HashSet<RenderTarget>>,
     subscriptions: HashMap<IntegrationId, Vec<Subscription>>,
+    colours: HashMap<String, HashSet<RenderTarget>>,
 }
 
 impl DependencyIndex {
@@ -55,6 +59,12 @@ impl DependencyIndex {
             for reference in references_of_state(state) {
                 self.by_variable
                     .entry(reference)
+                    .or_default()
+                    .insert(target.clone());
+            }
+            for template in colours_of_state(state) {
+                self.colours
+                    .entry(template.to_string())
                     .or_default()
                     .insert(target.clone());
             }
@@ -97,6 +107,58 @@ impl DependencyIndex {
 
     pub fn watched_integrations(&self) -> Vec<IntegrationId> {
         self.subscriptions.keys().cloned().collect()
+    }
+
+    pub fn problems(
+        &self,
+        can_publish: impl Fn(&VariableRef) -> Result<(), String>,
+        value: impl Fn(&VariableRef) -> Option<String>,
+    ) -> Vec<ConfigProblem> {
+        let mut problems = Vec::new();
+        for (reference, targets) in &self.by_variable {
+            if let Err(reason) = can_publish(reference) {
+                let (surface_id, source) = keys_on(targets);
+                problems.push(ConfigProblem {
+                    kind: ConfigProblemKind::UnknownReference,
+                    surface_id,
+                    panel_id: None,
+                    source,
+                    message: format!(
+                        "A key shows {reference}, which nothing can publish: {reason}."
+                    ),
+                    outcome: "The key draws it as empty.".to_string(),
+                });
+            }
+        }
+        for (template, targets) in &self.colours {
+            let references = template::references(template);
+            if references
+                .iter()
+                .any(|reference| value(reference).is_none())
+            {
+                continue;
+            }
+            let resolved = template::interpolate(template, &value);
+            let resolved = resolved.trim();
+            if !resolved.is_empty() && RgbaColor::from_hex(resolved).is_none() {
+                let (surface_id, source) = keys_on(targets);
+                problems.push(ConfigProblem {
+                    kind: ConfigProblemKind::InvalidColour,
+                    surface_id,
+                    panel_id: None,
+                    source,
+                    message: if template == resolved {
+                        format!("The colour \"{resolved}\" is not a colour.")
+                    } else {
+                        format!("The colour {template} is \"{resolved}\", which is not a colour.")
+                    },
+                    outcome: "Text and bars use white, and other layers are left unstyled."
+                        .to_string(),
+                });
+            }
+        }
+        problems.sort_by(|left, right| left.message.cmp(&right.message));
+        problems
     }
 }
 
@@ -161,6 +223,58 @@ fn extend_from_color(found: &mut Vec<VariableRef>, binding: &ColorBinding) {
     }
 }
 
+fn colours_of_state(state: &RenderedState) -> Vec<&str> {
+    let mut found = Vec::new();
+    for layer in &state.layers {
+        match layer {
+            Layer::Fill { color } | Layer::Border { color, width: _ } => found.push(color),
+            Layer::Image {
+                image: _,
+                fit: _,
+                anchor: _,
+                scale_percent: _,
+                tint,
+            } => found.extend(tint),
+            Layer::Text {
+                text: _,
+                color,
+                anchor: _,
+                font_family: _,
+                font_size: _,
+                size_role: _,
+            }
+            | Layer::Bar {
+                value: _,
+                maximum: _,
+                color,
+                edge: _,
+                thickness: _,
+            } => found.push(color),
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|binding| match binding {
+            ColorBinding::Reference(template) => Some(template.as_str()),
+            ColorBinding::Literal(_) => None,
+        })
+        .collect()
+}
+
+fn keys_on(targets: &HashSet<RenderTarget>) -> (Option<SurfaceId>, String) {
+    let surface_id = targets
+        .iter()
+        .map(|target| &target.surface_id)
+        .min_by_key(|surface_id| &surface_id.0)
+        .cloned();
+    let count = targets.len();
+    let keys = if count == 1 { "key" } else { "keys" };
+    let place = surface_id.as_ref().map_or(String::new(), |surface_id| {
+        format!("{count} {keys} on {}", surface_id.0)
+    });
+    (surface_id, place)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +329,69 @@ mod tests {
 
     fn surface() -> SurfaceId {
         SurfaceId("studio".to_string())
+    }
+
+    #[test]
+    fn a_reference_nothing_can_publish_is_a_problem_and_a_plugin_that_is_slow_is_not() {
+        let index = DependencyIndex::build(&[(
+            surface(),
+            panel(vec![
+                control(0, 0, Some("$(gone:value)")),
+                control(1, 0, Some("$(system.default:clock)")),
+            ]),
+        )]);
+        let can_publish = |reference: &VariableRef| {
+            if reference.integration_id.0 == "gone" {
+                Err("no plugin instance is called gone".to_string())
+            } else {
+                Ok(())
+            }
+        };
+
+        let problems = index.problems(can_publish, |_| None);
+
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].kind, ConfigProblemKind::UnknownReference);
+        assert_eq!(problems[0].surface_id, Some(surface()));
+        assert!(problems[0].message.contains("gone:value"));
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_colour_is_a_problem_and_one_not_published_yet_is_not() {
+        let mut keyed = control(0, 0, None);
+        keyed.default_state.layers = vec![Layer::Fill {
+            color: ColorBinding::Reference("$(hass.home:light.color)".to_string()),
+        }];
+        let index = DependencyIndex::build(&[(surface(), panel(vec![keyed]))]);
+
+        assert_eq!(index.problems(|_| Ok(()), |_| None), Vec::new());
+        assert_eq!(
+            index.problems(|_| Ok(()), |_| Some("#e8b923".to_string())),
+            Vec::new()
+        );
+        let problems = index.problems(|_| Ok(()), |_| Some("burgundy".to_string()));
+
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].kind, ConfigProblemKind::InvalidColour);
+        assert!(problems[0].message.contains("burgundy"));
+    }
+
+    #[test]
+    fn a_colour_with_a_reference_not_published_yet_is_judged_only_once_it_resolves() {
+        let mut keyed = control(0, 0, None);
+        keyed.default_state.layers = vec![Layer::Fill {
+            color: ColorBinding::Reference("#$(user:hex)".to_string()),
+        }];
+        let index = DependencyIndex::build(&[(surface(), panel(vec![keyed]))]);
+
+        assert_eq!(index.problems(|_| Ok(()), |_| None), Vec::new());
+        assert_eq!(
+            index.problems(|_| Ok(()), |_| Some("e8b923".to_string())),
+            Vec::new()
+        );
+        let problems = index.problems(|_| Ok(()), |_| Some("burgundy".to_string()));
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].kind, ConfigProblemKind::InvalidColour);
     }
 
     #[test]

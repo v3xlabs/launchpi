@@ -27,6 +27,8 @@ pub enum ConfigProblemKind {
     DuplicateSurfaceId,
     InvalidPanel,
     InvalidDevice,
+    UnknownReference,
+    InvalidColour,
     SavesRefused,
 }
 
@@ -306,12 +308,12 @@ pub struct ProblemWatch {
 }
 
 impl ProblemWatch {
-    fn forget_resolved(&mut self, current: &[ConfigProblem]) {
+    pub(crate) fn forget_resolved(&mut self, current: &[ConfigProblem]) {
         let present: HashSet<&ConfigProblem> = current.iter().collect();
         self.warned.retain(|problem| present.contains(problem));
     }
 
-    fn newly_appeared(&mut self, current: &[ConfigProblem]) -> Vec<ConfigProblem> {
+    pub(crate) fn newly_appeared(&mut self, current: &[ConfigProblem]) -> Vec<ConfigProblem> {
         current
             .iter()
             .filter(|problem| self.warned.insert((*problem).clone()))

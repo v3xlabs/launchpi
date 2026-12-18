@@ -34,8 +34,13 @@ use crate::{
         registry,
     },
     rendering::index::{DependencyIndex, RenderTarget},
-    surfaces::{layout::SurfacePosition, logs::SurfaceLogLevel, registry::SurfaceRegistry},
-    variables::{VariableRef, VariableStore, VariableValue},
+    surfaces::{
+        layout::SurfacePosition,
+        logs::SurfaceLogLevel,
+        problems::{ConfigProblem, ProblemWatch},
+        registry::SurfaceRegistry,
+    },
+    variables::{VariableRef, VariableStore, VariableValue, USER_NAMESPACE},
 };
 
 /// How long the engine waits after the first change before repainting, so a burst of variable
@@ -161,6 +166,7 @@ pub struct PluginEngine {
     dirty_notify: Notify,
     signals: mpsc::Sender<EngineSignal>,
     hold_timers: Mutex<HashMap<(SurfaceId, ControlId), Vec<JoinHandle<()>>>>,
+    reference_watch: Mutex<ProblemWatch>,
 }
 
 impl PluginEngine {
@@ -191,6 +197,7 @@ impl PluginEngine {
             dirty_notify: Notify::new(),
             signals,
             hold_timers: Mutex::default(),
+            reference_watch: Mutex::default(),
         });
 
         engine.load_user_values();
@@ -689,6 +696,7 @@ impl PluginEngine {
                 .collect()
         };
         self.mark_dirty(targets);
+        self.log_new_reference_problems();
     }
 
     fn record_instance(&self, instance: RunningInstance) {
@@ -696,6 +704,53 @@ impl PluginEngine {
             .write()
             .unwrap()
             .insert(instance.identity.integration_id(), instance);
+        self.log_new_reference_problems();
+    }
+
+    pub fn reference_problems(&self) -> Vec<ConfigProblem> {
+        self.index.read().unwrap().problems(
+            |reference| self.can_publish(reference),
+            |reference| self.variables.text(reference),
+        )
+    }
+
+    fn can_publish(&self, reference: &VariableRef) -> Result<(), String> {
+        if reference.integration_id.0 == USER_NAMESPACE {
+            return Ok(());
+        }
+        let instances = self.instances.read().unwrap();
+        let Some(instance) = instances.get(&reference.integration_id) else {
+            return Err(format!(
+                "no plugin instance is called {}",
+                reference.integration_id.0
+            ));
+        };
+        match manifest_for(&instance.identity.plugin_type) {
+            Some(manifest)
+                if !manifest
+                    .variables
+                    .iter()
+                    .any(|variable| variable.accepts(&reference.name)) =>
+            {
+                Err(format!(
+                    "{} has no value called {}",
+                    reference.integration_id.0, reference.name
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn log_new_reference_problems(&self) -> Vec<ConfigProblem> {
+        let problems = self.reference_problems();
+        let mut watch = self.reference_watch.lock().unwrap();
+        watch.forget_resolved(&problems);
+        let appeared = watch.newly_appeared(&problems);
+        drop(watch);
+        for problem in &appeared {
+            problem.log();
+        }
+        appeared
     }
 
     /// Rebuilt whenever the set of visible controls changes, which is also when the daemon already
@@ -705,6 +760,7 @@ impl PluginEngine {
         let index = DependencyIndex::build(&active_panels);
         let watched = index.watched_integrations();
         *self.index.write().unwrap() = index;
+        self.log_new_reference_problems();
 
         for integration_id in &watched {
             let Some(plugin) = self.plugin(integration_id) else {
@@ -764,17 +820,22 @@ impl PluginEngine {
     /// value goes through here; a path that only marked keys dirty would update the hardware and
     /// leave the UI stale.
     fn publish(&self, reference: VariableRef, value: VariableValue) {
-        if !self.variables.set(reference.clone(), value) {
-            return;
+        if self.variables.set(reference.clone(), value) {
+            self.variable_changed(reference);
         }
+    }
+
+    fn variable_changed(&self, reference: VariableRef) -> Vec<ConfigProblem> {
         let targets = self.index.read().unwrap().targets_for_variable(&reference);
         self.mark_dirty(targets);
+        let appeared = self.log_new_reference_problems();
         let rendered = self.variables.text(&reference).unwrap_or_default();
         self.surfaces.emit_event(ServerEvent::VariableChanged {
             integration_id: reference.integration_id,
             name: reference.name,
             rendered,
         });
+        appeared
     }
 
     async fn handle_input(self: &Arc<Self>, event: InputEvent) {
@@ -1035,18 +1096,7 @@ async fn run_signals(engine: Arc<PluginEngine>, mut signals: mpsc::Receiver<Engi
     while let Some(signal) = signals.recv().await {
         match signal {
             EngineSignal::VariableChanged(reference) => {
-                let targets = engine
-                    .index
-                    .read()
-                    .unwrap()
-                    .targets_for_variable(&reference);
-                engine.mark_dirty(targets);
-                let rendered = engine.variables.text(&reference).unwrap_or_default();
-                engine.surfaces.emit_event(ServerEvent::VariableChanged {
-                    integration_id: reference.integration_id,
-                    name: reference.name,
-                    rendered,
-                });
+                engine.variable_changed(reference);
             }
             EngineSignal::PresetsChanged(integration_id) => engine
                 .surfaces
@@ -1209,6 +1259,59 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_bad_colour_published_at_runtime_is_warned_about_once() {
+        use crate::{
+            assets::AssetStore,
+            config::{plugins::PluginDirectory, store::Persistence},
+            panels::rendered_state::{ColorBinding, Layer},
+            surfaces::{
+                fixtures::{default_panel, registry_with_studio},
+                problems::ConfigProblemKind,
+            },
+        };
+
+        let home = std::env::temp_dir().join(format!("launchpi-colour-{}", std::process::id()));
+        let (config_directory, state_directory) = (home.join("config"), home.join("state"));
+        let (persistence, _, _) = Persistence::open_in(config_directory.clone(), state_directory)
+            .await
+            .expect("a scratch configuration");
+        let mut panel = default_panel();
+        panel.controls[0].default_state.layers = vec![Layer::Fill {
+            color: ColorBinding::Reference("$(user:tint)".to_string()),
+        }];
+        let surfaces = Arc::new(registry_with_studio(vec![panel]));
+        let (assets_ready, assets_ready_receiver) = mpsc::channel(1);
+        let assets = Arc::new(
+            AssetStore::open(home.join("assets"), reqwest::Client::new(), assets_ready)
+                .expect("a scratch asset store"),
+        );
+        let engine = PluginEngine::start(
+            surfaces.clone(),
+            surfaces.variables(),
+            PluginDirectory::open(&config_directory).expect("a plugin directory"),
+            Arc::new(persistence),
+            home.join("values.toml"),
+            assets,
+            assets_ready_receiver,
+            surfaces.take_input_receiver().expect("the input receiver"),
+        )
+        .await;
+        let reference = VariableRef::user("tint");
+        engine.variables.set(
+            reference.clone(),
+            VariableValue::Text("burgundy".to_string()),
+        );
+
+        let first = engine.variable_changed(reference.clone());
+        let second = engine.variable_changed(reference);
+
+        std::fs::remove_dir_all(&home).expect("clean up the scratch directory");
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].kind, ConfigProblemKind::InvalidColour);
+        assert_eq!(second, Vec::new());
     }
 
     /// The owner's deck: a tab key in an open subpanel bound to a colour that goes green while its

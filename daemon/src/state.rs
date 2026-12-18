@@ -13,6 +13,7 @@ use crate::{
     plugins::engine::PluginEngine,
     surfaces::{
         managed::{ManagedSurface, SurfaceStatus},
+        problems::ConfigProblem,
         registry::SurfaceRegistry,
     },
 };
@@ -113,6 +114,12 @@ impl AppState {
         Ok(Snapshot::new(&self.configuration_entries())?
             .changes_since(&self.baseline)
             .len())
+    }
+
+    pub fn problems(&self) -> Vec<ConfigProblem> {
+        let mut problems = self.surfaces.problems();
+        problems.extend(self.plugins.reference_problems());
+        problems
     }
 
     pub fn persist_configuration(&self) -> anyhow::Result<()> {

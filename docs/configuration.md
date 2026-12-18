@@ -323,6 +323,8 @@ Under a read-only declarative configuration the files are generated, so `source`
 | `unknown_model` | A device names a `model` this daemon does not know. | Without a `layout` in the entry, the device is `Freeform` with no capabilities and shows no panel. With one, the layout stays and the device has no model dials. A USB deck takes the model its hardware reports when it is plugged in. |
 | `missing_panel` | `active_panel_id` names no panel, in the file or after a panel is deleted while the daemon runs. | The device has no panel. It takes the panel as soon as one with that id exists and fits. |
 | `panel_does_not_fit` | `active_panel_id` names a panel with another layout, or one that needs capabilities the device lacks. | The device has no panel. It takes the panel as soon as it fits. |
+| `unknown_reference` | A key on a device shows `$(instance:name)` and no plugin instance is called `instance`, or the plugin has no value called `name`. A plugin that has not answered yet is not a problem. | The key draws the value as empty. |
+| `invalid_colour` | A colour value on a key resolves to text that is not a colour, such as `burgundy`. A value that is not published yet is not a problem. | Text and bars use white, and other layers are left unstyled. |
 | `saves_refused` | `devices.toml` or `panels.toml` has skipped entries. | Saves are refused until the file is fixed and the daemon is restarted. |
 
 A file with skipped entries is never rewritten, because the rewrite would delete them.

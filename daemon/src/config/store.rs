@@ -20,8 +20,13 @@ pub struct Persistence {
 
 impl Persistence {
     pub async fn open() -> Result<(Self, Loaded<ManagedSurface>, Loaded<Panel>)> {
-        let config_directory = config_directory()?;
-        let state_directory = state_directory()?;
+        Self::open_in(config_directory()?, state_directory()?).await
+    }
+
+    pub async fn open_in(
+        config_directory: PathBuf,
+        state_directory: PathBuf,
+    ) -> Result<(Self, Loaded<ManagedSurface>, Loaded<Panel>)> {
         crate::config::create_directory(&config_directory)?;
         crate::config::create_directory(&state_directory)?;
 

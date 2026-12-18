@@ -18,6 +18,8 @@ export type ConfigProblem = {
     | "panel_does_not_fit"
     | "invalid_panel"
     | "invalid_device"
+    | "unknown_reference"
+    | "invalid_colour"
     | "saves_refused";
   surface_id?: string;
   panel_id?: string;
@@ -35,6 +37,8 @@ const problemKinds: readonly unknown[] = [
   "panel_does_not_fit",
   "invalid_panel",
   "invalid_device",
+  "unknown_reference",
+  "invalid_colour",
   "saves_refused",
 ] satisfies ConfigProblem["kind"][];
 

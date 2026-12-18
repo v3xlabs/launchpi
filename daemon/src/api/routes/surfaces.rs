@@ -135,7 +135,7 @@ async fn list_devices(State(state): State<AppState>) -> Result<Json<InventoryRes
         changes: state
             .configuration_change_count()
             .map_err(ApiError::internal)?,
-        problems: state.surfaces.problems(),
+        problems: state.problems(),
     };
     Ok(Json(InventoryResponse { inventory, config }))
 }

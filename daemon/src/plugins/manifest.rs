@@ -202,4 +202,41 @@ impl VariableDefinition {
         self.description = Some(description.into());
         self
     }
+
+    pub fn accepts(&self, name: &str) -> bool {
+        accepts(&self.name, name)
+    }
+}
+
+fn accepts(pattern: &str, name: &str) -> bool {
+    let Some(open) = pattern.find('<') else {
+        return pattern == name;
+    };
+    let Some(close) = pattern[open..].find('>').map(|close| open + close) else {
+        return pattern == name;
+    };
+    let Some(rest) = name.strip_prefix(&pattern[..open]) else {
+        return false;
+    };
+    let tail = &pattern[close + 1..];
+    (1..=rest.len())
+        .filter(|taken| rest.is_char_boundary(*taken))
+        .any(|taken| accepts(tail, &rest[taken..]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_name_matches_a_declared_name_or_a_placeholder_pattern_and_nothing_else() {
+        let defined = |name: &str| VariableDefinition::new(name, VariableKind::Text);
+
+        assert!(defined("title").accepts("title"));
+        assert!(!defined("title").accepts("titel"));
+        assert!(defined("<entity_id>.color").accepts("light.kitchen.color"));
+        assert!(!defined("<entity_id>.color").accepts("light.kitchen.state"));
+        assert!(defined("channel_members_<index>_id").accepts("channel_members_3_id"));
+        assert!(!defined("channel_members_<index>_id").accepts("channel_members__id"));
+    }
 }
