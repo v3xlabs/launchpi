@@ -406,6 +406,8 @@ export const hardwareFor = (device: Device): Hardware | null => {
   return plainHardware(layout.columns, layout.rows, device.dials);
 };
 
+export const hasRackEars = (hardware: Hardware): boolean => hardware.kind === "deck" && hardware.ears !== null;
+
 export const hasKeyAt = (hardware: Hardware, column: number, row: number): boolean =>
   (hardware.kind === "deck"
     ? column < hardware.keys.columns && row < hardware.keys.rows

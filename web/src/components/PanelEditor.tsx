@@ -6,10 +6,10 @@ import { useInventory } from "../context/InventoryContext";
 import { PanelDraft } from "../context/panelDraft";
 import { toHex } from "../utils/rendered";
 import { DeviceDrawing } from "./device/DeviceDrawing";
-import { areRackEarsShown } from "./device/DeviceStage";
 import { DialFace, unlitDialColor } from "./device/DialFace";
 import { Hardware, hasKeyAt } from "./device/hardware";
 import { KeyFace } from "./device/KeyFace";
+import { areRackEarsShown } from "./device/rackEars";
 import { LookTab, PanelInspector } from "./PanelInspector";
 
 const cellKey = (column: number, row: number) => `${column}:${row}`;

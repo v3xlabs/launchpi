@@ -14,10 +14,11 @@ import {
 } from "../api/inventory";
 import { ConfigProblemNotice } from "../components/ConfigProblemList";
 import { DeviceStage } from "../components/device/DeviceStage";
-import { hardwareFor } from "../components/device/hardware";
+import { hardwareFor, hasRackEars } from "../components/device/hardware";
+import { areRackEarsShown, toggleRackEars } from "../components/device/rackEars";
 import { DeviceDisplayControls } from "../components/DeviceDisplayControls";
 import { DeviceImage } from "../components/DeviceImage";
-import { CopyConfigItems, MenuItem, MenuSeparator, OverflowMenu } from "../components/Menu";
+import { CheckboxMenuItem, CopyConfigItems, MenuItem, MenuSeparator, OverflowMenu } from "../components/Menu";
 import { NoPanelNotice } from "../components/NoPanelNotice";
 import { PageHeader } from "../components/PageHeader";
 import { StatusLabel } from "../components/StatusDot";
@@ -56,6 +57,13 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
   const activePanel = (): Panel | null =>
     store.inventory().panels.find(panel => panel.panel_id === properties.device.active_panel_id) ?? null;
 
+  const hardware = createMemo(() => hardwareFor(properties.device));
+  const hasEars = () => {
+    const current = hardware();
+
+    return current !== null && hasRackEars(current);
+  };
+
   const remove = async () => {
     await store.removeDevice(properties.device.surface_id);
     navigate({ to: "/devices" });
@@ -84,6 +92,12 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
               {properties.device.is_enabled ? "Disable" : "Enable"}
             </button>
             <OverflowMenu label={`More actions for ${name()}`}>
+              <Show when={hasEars()}>
+                <CheckboxMenuItem isChecked={areRackEarsShown()} onChange={toggleRackEars}>
+                  Rack ears
+                </CheckboxMenuItem>
+                <MenuSeparator />
+              </Show>
               <CopyConfigItems path={`/api/devices/${encodeURIComponent(properties.device.surface_id)}/config`} />
               <MenuSeparator />
               <MenuItem isDanger isDisabled={store.isSaving()} onSelect={() => void remove()}>
@@ -147,8 +161,8 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
             </div>
             <Show when={activePanel()} fallback={<NoPanelNotice requestedPanelId={properties.device.requested_panel_id} />}>
               {panel => (
-                <Show when={hardwareFor(properties.device)}>
-                  {hardware => <DeviceStage device={properties.device} panel={panel()} hardware={hardware()} />}
+                <Show when={hardware()}>
+                  {drawing => <DeviceStage device={properties.device} panel={panel()} hardware={drawing()} />}
                 </Show>
               )}
             </Show>

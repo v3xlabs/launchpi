@@ -1,5 +1,5 @@
 import * as DropdownMenu from "@kobalte/core/dropdown-menu";
-import { FiMoreHorizontal } from "solid-icons/fi";
+import { FiCheck, FiMoreHorizontal } from "solid-icons/fi";
 import { Component, JSX, ParentComponent } from "solid-js";
 
 import { fetchText } from "../api/guards";
@@ -31,6 +31,19 @@ export const MenuItem: Component<{
   >
     {properties.children}
   </DropdownMenu.Item>
+);
+
+export const CheckboxMenuItem: Component<{
+  children: JSX.Element;
+  isChecked: boolean;
+  onChange: () => void;
+}> = properties => (
+  <DropdownMenu.CheckboxItem class="menu-item" checked={properties.isChecked} onChange={properties.onChange}>
+    {properties.children}
+    <DropdownMenu.ItemIndicator class="ml-auto">
+      <FiCheck class="size-3.5" />
+    </DropdownMenu.ItemIndicator>
+  </DropdownMenu.CheckboxItem>
 );
 
 export const MenuSeparator: Component = () => <DropdownMenu.Separator class="menu-separator" />;

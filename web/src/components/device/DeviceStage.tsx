@@ -4,7 +4,6 @@ import { DeviceInput, sendDeviceInput } from "../../api/input";
 import { Device, fetchDevicePresentation, Panel, panelDial } from "../../api/inventory";
 import { useInventory } from "../../context/InventoryContext";
 import { toHex } from "../../utils/rendered";
-import { readStorage, writeStorage } from "../../utils/storage";
 import { dialLevel } from "../PanelPreview";
 import { DeviceDrawing } from "./DeviceDrawing";
 import { unlitDialColor } from "./DialFace";
@@ -12,6 +11,7 @@ import { DialKnob } from "./DialKnob";
 import { Hardware } from "./hardware";
 import { KeyCap } from "./KeyCap";
 import { KeyFace } from "./KeyFace";
+import { areRackEarsShown } from "./rackEars";
 
 /** Holds are renewed this often while held; the daemon lets go of a hold it has not heard of for 3 s. */
 const holdRenewalMs = 1000;
@@ -19,10 +19,6 @@ const holdRenewalMs = 1000;
 const requestTimeoutMs = 2000;
 /** Presses and turns beyond this many waiting requests are dropped. Releases are always queued. */
 const pendingLimit = 16;
-
-const rackEarsKey = "launchpi-rack-ears";
-
-export const areRackEarsShown = () => readStorage(rackEarsKey) !== "off";
 
 const isRelease = (input: DeviceInput) => input.kind !== "dial_turn" && !input.is_pressed;
 
@@ -133,34 +129,13 @@ const LiveStage: Component<DeviceStageProperties> = (properties) => {
     releaseAll();
   });
 
-  const [isShowingEars, setIsShowingEars] = createSignal(areRackEarsShown());
-
-  const toggleEars = () => {
-    const isNext = !isShowingEars();
-
-    setIsShowingEars(isNext);
-    writeStorage(rackEarsKey, isNext ? "on" : "off");
-  };
-
   const isKeyPressed = (keyIndex: number) => heldKeys().has(keyIndex) || hardwarePressedKeys().has(keyIndex);
 
   return (
     <DeviceDrawing
       hardware={properties.hardware}
       label={properties.device.model}
-      isShowingEars={isShowingEars()}
-      footer={properties.hardware.kind === "deck" && properties.hardware.ears !== null
-        ? (
-            <button
-              type="button"
-              class="toggle-chip ml-auto"
-              aria-pressed={isShowingEars()}
-              onClick={toggleEars}
-            >
-              Rack ears
-            </button>
-          )
-        : undefined}
+      isShowingEars={areRackEarsShown()}
       renderKey={(slot) => {
         const entry = () => controls().get(slot().keyIndex);
         const isPressed = () => isKeyPressed(slot().keyIndex);
