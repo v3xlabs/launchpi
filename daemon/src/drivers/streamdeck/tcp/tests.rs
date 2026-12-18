@@ -3,22 +3,25 @@ use std::sync::{atomic::AtomicU64, Arc};
 use tokio::sync::mpsc;
 
 use super::{
-    dock::{parse_child_device_info, parse_primary_device_info},
+    dock::{parse_child_device_info, parse_primary_device_info, register_network_dock_child},
     output::{brightness_report, tcp_96px_key_face, PendingRenders, DIAL_RING_COMMAND},
     receive::{handle_legacy_packet, ConnectionStats},
     wire::{TransportMode, LEGACY_PACKET_SIZE, LEGACY_RESPONSE_SIZE},
 };
 use crate::{
     drivers::streamdeck::model::{
-        BrightnessProtocol, ELGATO_VENDOR_ID, NETWORK_DOCK_PRODUCT_ID, STUDIO_KEY_IMAGE,
+        BrightnessProtocol, ELGATO_VENDOR_ID, NETWORK_DOCK_PRODUCT_ID, STREAM_DECK_NETWORK_DOCK,
+        STUDIO_KEY_IMAGE,
     },
     identifiers::SurfaceId,
     panels::rendered_state::{Anchor9, ResolvedLayer, RgbaColor},
     state::AppState,
     surfaces::{
         command::{KeyRendering, SurfaceCommand},
-        fixtures::{default_panel, registry_with_studio},
+        fixtures::{default_panel, registry_with_studio, studio_device},
         managed::SurfaceStatus,
+        problems::ConfigProblemKind,
+        registry::SurfaceRegistry,
     },
 };
 
@@ -226,4 +229,61 @@ async fn a_keepalive_after_a_disable_is_refused_and_acknowledges_nothing() {
         "nothing is sent to a retired session"
     );
     assert_eq!(status, SurfaceStatus::Disabled);
+}
+
+#[tokio::test]
+async fn a_supported_deck_reported_after_an_unknown_one_takes_its_place_undialled() {
+    let home = std::env::temp_dir().join(format!("launchpi-dock-{}", std::process::id()));
+    let mut dock = studio_device();
+    dock.model = STREAM_DECK_NETWORK_DOCK.name.to_string();
+    let surfaces = Arc::new(SurfaceRegistry::from_configuration(
+        vec![dock],
+        vec![default_panel()],
+    ));
+    let parent_id = SurfaceId("stream-deck-studio-1".to_string());
+    let state = AppState::scratch(surfaces.clone(), &home).await;
+    let at_child_endpoint = || surfaces.managed_by_endpoint("127.0.0.1", 20004);
+
+    register_network_dock_child(&state, &parent_id, &child_report(0xdead, 20004, ""));
+    register_network_dock_child(&state, &parent_id, &child_report(0xdead, 20004, ""));
+    tokio::task::yield_now().await;
+
+    let unknown = at_child_endpoint().expect("the unknown deck is registered once");
+    assert!(!unknown.has_known_model());
+    assert_eq!(unknown.status, SurfaceStatus::Unavailable);
+    assert_eq!(surfaces.managed_surfaces().len(), 2);
+    assert_eq!(
+        surfaces
+            .problems()
+            .iter()
+            .filter(|problem| problem.kind == ConfigProblemKind::UnknownModel)
+            .count(),
+        1
+    );
+
+    register_network_dock_child(
+        &state,
+        &parent_id,
+        &child_report(0x006c, 20004, "A00NA33330CRSJ"),
+    );
+
+    let child = at_child_endpoint().expect("the supported deck is registered");
+    let remaining = surfaces.managed_surfaces().len();
+    let problems = surfaces.problems();
+    std::fs::remove_dir_all(&home).expect("clean up the scratch directory");
+    assert_eq!(child.model, "Stream Deck XL");
+    assert_eq!(remaining, 2, "the unknown deck is gone");
+    assert!(problems
+        .iter()
+        .all(|problem| problem.kind != ConfigProblemKind::UnknownModel));
+}
+
+fn child_report(product_id: u16, port: u16, serial: &str) -> [u8; 512] {
+    let mut payload = [0_u8; 512];
+    payload[0..5].copy_from_slice(&[0x01, 0x0b, 0x7c, 0x00, 0x02]);
+    payload[26..28].copy_from_slice(&ELGATO_VENDOR_ID.to_le_bytes());
+    payload[28..30].copy_from_slice(&product_id.to_le_bytes());
+    payload[94..94 + serial.len()].copy_from_slice(serial.as_bytes());
+    payload[126..128].copy_from_slice(&port.to_le_bytes());
+    payload
 }

@@ -1,5 +1,5 @@
 use tokio::{io::AsyncWrite, sync::mpsc};
-use tracing::{debug, error, info, trace};
+use tracing::{debug, error, info, trace, warn};
 
 use crate::{
     drivers::streamdeck::model::{
@@ -7,7 +7,11 @@ use crate::{
     },
     identifiers::SurfaceId,
     state::AppState,
-    surfaces::managed::{Connection, NewSurface},
+    surfaces::{
+        ids::IdMintError,
+        managed::{Connection, ManagedSurface, NewSurface, UnknownSurface},
+        registry::SurfaceRegistry,
+    },
 };
 
 use super::{
@@ -79,9 +83,13 @@ pub(super) fn handle_device_info_report(
     if let Some(transport) = probe_transport {
         if let Some((vendor_id, product_id)) = parse_primary_device_info(packet) {
             let is_dock = vendor_id == ELGATO_VENDOR_ID && product_id == NETWORK_DOCK_PRODUCT_ID;
-            state
-                .surfaces
-                .set_identity(surface_id, model_for_product_id(product_id));
+            match model_for_product_id(product_id) {
+                Some(model) => state.surfaces.set_identity(surface_id, model),
+                None => warn!(
+                    product_id = format_args!("{product_id:#06x}"),
+                    "the device reports a product id this daemon does not know, so it keeps the model it has"
+                ),
+            }
             if is_dock {
                 queue_reply(
                     replies,
@@ -122,7 +130,7 @@ pub(super) fn register_network_dock_child(
     let model = model_for_product_id(product_id);
     debug!(
         product_id = format_args!("{product_id:#06x}"),
-        model = model.name,
+        model = model.map_or("unknown", |model| model.name),
         child_port,
         serial_number = serial_number.as_deref().unwrap_or("unknown"),
         "dock reports an attached Stream Deck"
@@ -134,25 +142,27 @@ pub(super) fn register_network_dock_child(
         return;
     }
 
-    if state.surfaces.has_managed_endpoint(parent_host, child_port) {
-        trace!(
-            child_port,
-            "dock child is already managed, nothing to register"
-        );
-        return;
+    if let Some(existing) = state.surfaces.managed_by_endpoint(parent_host, child_port) {
+        let is_unknown_child = existing.parent_surface_id.as_ref() == Some(parent_surface_id)
+            && !existing.has_known_model();
+        if !is_unknown_child || model.is_none() {
+            trace!(
+                child_port,
+                "dock child is already managed, nothing to register"
+            );
+            return;
+        }
+        state.surfaces.remove_managed(&existing.surface_id.0);
     }
 
-    let child = match state.surfaces.surface_for_model(NewSurface {
-        name: model.name.to_string(),
-        connection: Connection::Network {
-            host: parent_host.clone(),
-            port: child_port,
-        },
+    let child = match dock_child(
+        &state.surfaces,
+        &parent,
+        parent_host,
+        child_port,
+        product_id,
         serial_number,
-        model: model.into(),
-        brightness: parent.brightness,
-        parent_surface_id: Some(parent_surface_id.clone()),
-    }) {
+    ) {
         Ok(child) => child,
         Err(error) => {
             error!(%error, "no surface was created for the dock child");
@@ -161,7 +171,45 @@ pub(super) fn register_network_dock_child(
     };
     let child = state.surfaces.add_managed_child(parent_surface_id, child);
 
-    start_connection_monitor(state.clone(), child);
+    if child.has_known_model() {
+        start_connection_monitor(state.clone(), child);
+    }
+}
+
+pub(super) fn dock_child(
+    surfaces: &SurfaceRegistry,
+    parent: &ManagedSurface,
+    host: &str,
+    child_port: u16,
+    product_id: u16,
+    serial_number: Option<String>,
+) -> Result<ManagedSurface, IdMintError> {
+    let connection = Connection::Network {
+        host: host.to_string(),
+        port: child_port,
+    };
+    let parent_surface_id = Some(parent.surface_id.clone());
+    match model_for_product_id(product_id) {
+        Some(model) => surfaces.surface_for_model(NewSurface {
+            name: model.name.to_string(),
+            connection,
+            serial_number,
+            model: model.into(),
+            brightness: parent.brightness,
+            parent_surface_id,
+        }),
+        None => {
+            let model = format!("Unknown Stream Deck {product_id:#06x}");
+            surfaces.surface_for_unknown_model(UnknownSurface {
+                name: model.clone(),
+                model,
+                connection,
+                serial_number,
+                brightness: parent.brightness,
+                parent_surface_id,
+            })
+        }
+    }
 }
 
 pub(super) fn is_network_dock(model: &str) -> bool {

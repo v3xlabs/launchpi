@@ -269,18 +269,13 @@ pub const MODELS: &[StreamDeckModel] = &[
     STREAM_DECK_NETWORK_DOCK,
 ];
 
-/// An unrecognised product id is still an Elgato key grid, so it is treated as the original
-/// Stream Deck rather than refused outright.
-pub fn model_for_product_id(product_id: u16) -> &'static StreamDeckModel {
+pub fn model_for_product_id(product_id: u16) -> Option<&'static StreamDeckModel> {
     MODELS
         .iter()
         .find(|model| model.product_ids.contains(&product_id))
-        .unwrap_or(&STREAM_DECK)
 }
 
-/// The model of a USB device this daemon drives, or nothing. Unlike `model_for_product_id` this
-/// never falls back: an Elgato light, a microphone or a deck of a generation with another
-/// protocol must stay unopened, not be mistaken for a Stream Deck.
+/// The model of a USB device this daemon drives, or nothing.
 pub fn usb_model(vendor_id: u16, product_id: u16) -> Option<&'static StreamDeckModel> {
     if vendor_id != ELGATO_VENDOR_ID {
         return None;
@@ -302,7 +297,7 @@ mod tests {
 
     #[test]
     fn maps_product_ids_to_the_correct_model_layout_and_dials() {
-        let plus = model_for_product_id(0x0084);
+        let plus = model_for_product_id(0x0084).expect("a known model");
         assert_eq!(plus.name, "Stream Deck Plus");
         assert_eq!(
             plus.layout,
@@ -314,7 +309,7 @@ mod tests {
         assert_eq!(plus.dials.len(), 4);
         assert!(plus.dials.iter().all(|dial| dial.row == 2));
 
-        let studio = model_for_product_id(STREAM_DECK_STUDIO_PRODUCT_ID);
+        let studio = model_for_product_id(STREAM_DECK_STUDIO_PRODUCT_ID).expect("a known model");
         assert_eq!(studio.name, "Stream Deck Studio");
         assert_eq!(
             studio.layout,
@@ -326,7 +321,7 @@ mod tests {
         assert_eq!(studio.dials[0].column, -1);
         assert_eq!(studio.dials[1].column, 16);
 
-        let xl = model_for_product_id(0x006c);
+        let xl = model_for_product_id(0x006c).expect("a known model");
         assert_eq!(xl.name, "Stream Deck XL");
         assert_eq!(
             xl.layout,
@@ -337,12 +332,15 @@ mod tests {
         );
         assert!(xl.dials.is_empty());
 
-        assert!(model_for_product_id(0x009a).dials.is_empty());
+        assert!(model_for_product_id(0x009a)
+            .expect("a known model")
+            .dials
+            .is_empty());
         assert_eq!(
-            model_for_product_id(NETWORK_DOCK_PRODUCT_ID).name,
-            "Stream Deck Network Dock"
+            model_for_product_id(NETWORK_DOCK_PRODUCT_ID).map(|model| model.name),
+            Some("Stream Deck Network Dock")
         );
-        assert_eq!(model_for_product_id(0xdead).name, "Stream Deck");
+        assert_eq!(model_for_product_id(0xdead), None);
     }
 
     #[test]
@@ -350,7 +348,10 @@ mod tests {
         for model in MODELS {
             assert_eq!(model_by_name(model.name), Some(model));
             for product_id in model.product_ids {
-                assert_eq!(model_for_product_id(*product_id).name, model.name);
+                assert_eq!(
+                    model_for_product_id(*product_id).map(|found| found.name),
+                    Some(model.name)
+                );
             }
         }
         assert_eq!(model_by_name("Behringer X-Touch"), None);

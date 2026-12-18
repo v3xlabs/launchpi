@@ -192,6 +192,15 @@ pub struct UpdateSurface {
     pub is_enabled: bool,
 }
 
+pub struct UnknownSurface {
+    pub name: String,
+    pub model: String,
+    pub connection: Connection,
+    pub serial_number: Option<String>,
+    pub brightness: u8,
+    pub parent_surface_id: Option<SurfaceId>,
+}
+
 pub struct NewSurface {
     pub name: String,
     pub connection: Connection,
@@ -297,7 +306,34 @@ impl SurfaceRegistry {
             .entry(parent_id.0.clone())
             .or_default()
             .push(surface.surface_id.0.clone());
-        self.insert_managed(surface)
+        let surface = self.insert_managed(surface);
+        self.log_new_problems();
+        surface
+    }
+    pub fn surface_for_unknown_model(
+        &self,
+        unknown: UnknownSurface,
+    ) -> Result<ManagedSurface, IdMintError> {
+        Ok(ManagedSurface {
+            surface_id: self.create_surface_id()?,
+            name: unknown.name,
+            connection: unknown.connection,
+            serial_number: unknown.serial_number,
+            model: unknown.model,
+            layout: SurfaceLayout::Freeform,
+            capabilities: SurfaceCapabilities::default(),
+            active_panel_id: None,
+            requested_panel_id: None,
+            brightness: unknown.brightness,
+            is_display_off: false,
+            open_subpanels: Vec::new(),
+            is_enabled: true,
+            parent_surface_id: unknown.parent_surface_id,
+            status: SurfaceStatus::Unavailable,
+            last_error: Some(
+                "this daemon does not know the model, so it is not driven".to_string(),
+            ),
+        })
     }
     pub fn deactivate_children_of(&self, parent_id: &SurfaceId) {
         let children = self
@@ -344,9 +380,6 @@ impl SurfaceRegistry {
     }
     pub fn managed_surfaces(&self) -> Vec<ManagedSurface> {
         self.managed.read().unwrap().values().cloned().collect()
-    }
-    pub fn has_managed_endpoint(&self, host: &str, port: u16) -> bool {
-        self.managed_by_endpoint(host, port).is_some()
     }
     pub fn managed_by_endpoint(&self, host: &str, port: u16) -> Option<ManagedSurface> {
         self.managed
