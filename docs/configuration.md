@@ -109,7 +109,7 @@ supports_haptics = false
 | `connection_kind` | `network` or `usb` | Defaults to `network` for existing configurations. |
 | `host`, `port` | string, integer | Required for network devices. Omit both for USB devices. NixOS defaults the network port to `5343`. |
 | `serial_number` | string | Required for USB devices and optional for network devices. Launchpi uses it to find the same USB device after unplugging it. |
-| `model` | string | Matched against known model names to pick layout and quirks, such as the Stream Deck XL image flip. |
+| `model` | string | Matched against known model names to pick layout and quirks, such as the Stream Deck XL image flip. An unknown name is reported and gets no layout of its own. |
 | `layout` | enum | `[devices.layout.Grid]` with `columns` and `rows`, or `layout = "Freeform"` for keyless surfaces such as the Network Dock. |
 | `capabilities` | table | Gates which panels may be assigned. |
 | `active_panel_id` | string, optional | Must name a panel whose layout and capabilities are compatible, otherwise the device stays unassigned. Without it, the first compatible panel in `panels.toml` is assigned at start. Under a read-only declarative configuration a panel picked in the web UI is not written back, so it lasts until the daemon restarts. |
@@ -302,6 +302,37 @@ answered yet looks unstyled rather than broken.
 There is no separate feedback concept. An earlier draft had plugins declare
 boolean queries that overlaid a style; binding the field directly does the same
 job and can also carry a colour, which a boolean never could.
+
+## Configuration problems
+
+A wrong entry never stops the daemon.
+A file it cannot read at all does: a TOML syntax error or an unsupported `version`. The daemon logs the file and the reason and exits.
+The daemon leaves out what it cannot use, logs each problem at warn level, and lists it under `config.problems` in `GET /api/devices`.
+Each problem has a `kind`, the `source` file and entry, a `message` and an `outcome`, which says what the daemon did instead.
+The list is worked out from the files and the devices and panels as they are now, so a problem ends the moment it is no longer true.
+Under a read-only declarative configuration the files are generated, so `source` points at `services.launchpi.settings` instead of the file.
+
+| `kind` | Cause | Outcome |
+| --- | --- | --- |
+| `duplicate_panel_id` | Two panels in `panels.toml` share a `panel_id`. | The first is kept. The later one is skipped before it is checked, so a broken later row does not stop the daemon. |
+| `duplicate_surface_id` | Two devices share a `surface_id`. | The first is kept. The later one is skipped before it is checked. |
+| `duplicate_endpoint` | Two devices share `host` and `port`, or the `serial_number` of a USB deck. | The first is kept. The later one is skipped before it is checked. |
+| `invalid_panel` | A panel row is valid TOML but cannot be used, for example it has no name or a layout of zero columns. | The row is skipped and stays in the file. The other panels load. |
+| `invalid_device` | A device row is valid TOML but cannot be used, for example a brightness above `100` or a USB device with a host. | The row is skipped and stays in the file. The other devices load. |
+| `unknown_model` | A device names a `model` this daemon does not know. | Without a `layout` in the entry, the device is `Freeform` with no capabilities and shows no panel. With one, the layout stays and the device has no model dials. A USB deck takes the model its hardware reports when it is plugged in. |
+| `missing_panel` | `active_panel_id` names no panel, in the file or after a panel is deleted while the daemon runs. | The device has no panel. It takes the panel as soon as one with that id exists and fits. |
+| `panel_does_not_fit` | `active_panel_id` names a panel with another layout, or one that needs capabilities the device lacks. | The device has no panel. It takes the panel as soon as it fits. |
+| `saves_refused` | `devices.toml` or `panels.toml` has skipped entries. | Saves are refused until the file is fixed and the daemon is restarted. |
+
+A file with skipped entries is never rewritten, because the rewrite would delete them.
+While one exists, every request that saves, on a device or a panel or `POST /api/config`, is refused with `409` and nothing is changed or written.
+Each blocked file is listed as a `saves_refused` problem.
+Fix the file and restart.
+A panel a device asked for that is missing or does not fit is not skipped, and a save writes it back as the entry had it.
+A read-only declarative configuration never writes, so it never refuses.
+
+A device added through `POST /api/devices` or from discovery goes through the same rule as one in `devices.toml`.
+A deck some device already holds answers `409` with the device that was kept. A `model` the daemon does not know answers `400`, and `POST /api/devices` takes no `model` field.
 
 ## values.toml
 

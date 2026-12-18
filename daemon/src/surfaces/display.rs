@@ -305,7 +305,7 @@ mod tests {
         let first = registry.managed_surfaces()[0].surface_id.clone();
         let mut second = registry.managed(&first).unwrap();
         second.surface_id = SurfaceId("stream-deck-studio-2".to_string());
-        registry.add_managed(second.clone());
+        registry.insert_managed(second.clone());
         let second = second.surface_id;
 
         registry
@@ -332,7 +332,7 @@ mod tests {
         unsupported.surface_id = SurfaceId("launchpad-1".to_string());
         unsupported.model = "Launchpad X".to_string();
         unsupported.capabilities = SurfaceCapabilities::default();
-        registry.add_managed(unsupported.clone());
+        registry.insert_managed(unsupported.clone());
 
         assert!(registry
             .set_display_off_for(&[stream_deck.clone(), unsupported.surface_id], true)

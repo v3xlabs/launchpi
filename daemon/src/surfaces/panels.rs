@@ -69,8 +69,42 @@ impl SurfaceRegistry {
         for surface_id in assigned_surface_ids {
             self.render_active_panel(&surface_id);
         }
+        self.settle_requested_panels();
+        self.log_new_problems();
         self.emit(ServerEvent::Changed);
         Ok(panel)
+    }
+
+    pub(super) fn settle_requested_panels(&self) {
+        let panels = self.panels();
+        let settled: Vec<_> = {
+            let mut devices = self.managed.write().unwrap();
+            devices
+                .values_mut()
+                .filter_map(|device| {
+                    let settled = match &device.active_panel_id {
+                        Some(active) => panels
+                            .iter()
+                            .find(|panel| panel.panel_id == *active)
+                            .filter(|panel| is_compatible(device, panel))
+                            .map(|panel| panel.panel_id.clone()),
+                        None if device.requested_panel_id.is_some() => {
+                            device.effective_panel(&panels)
+                        }
+                        None => None,
+                    };
+                    (settled != device.active_panel_id).then(|| {
+                        device.active_panel_id = settled;
+                        device.open_subpanels.clear();
+                        device.surface_id.0.clone()
+                    })
+                })
+                .collect()
+        };
+        for surface_id in settled {
+            self.reset_dial_positions(&surface_id);
+            self.render_active_panel(&surface_id);
+        }
     }
 
     pub fn remove_panel(&self, panel_id: &str) -> Option<Panel> {
@@ -107,6 +141,7 @@ impl SurfaceRegistry {
             self.reset_dial_positions(&surface_id);
             self.render_active_panel(&surface_id);
         }
+        self.log_new_problems();
         self.emit(ServerEvent::Changed);
         Some(removed)
     }
@@ -141,6 +176,7 @@ impl SurfaceRegistry {
             SurfaceLogLevel::Info,
             format!("active panel set to {}", panel.name),
         );
+        self.log_new_problems();
         self.emit(ServerEvent::Changed);
         Ok(device)
     }

@@ -1,4 +1,7 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    fmt,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +12,7 @@ use crate::{
     },
     events::ServerEvent,
     identifiers::{PanelId, SurfaceId},
+    panels::Panel,
     surfaces::{
         ids::IdMint,
         layout::{SurfaceCapabilities, SurfaceLayout},
@@ -70,6 +74,15 @@ pub enum Identity {
     Usb { serial_number: String },
 }
 
+impl fmt::Display for Identity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Network { host, port } => write!(formatter, "the endpoint {host}:{port}"),
+            Self::Usb { serial_number } => write!(formatter, "the serial number {serial_number}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DiscoveredNetworkSurface {
     pub discovery_id: String,
@@ -103,6 +116,10 @@ pub struct ManagedSurface {
 }
 
 impl ManagedSurface {
+    pub fn has_known_model(&self) -> bool {
+        DeviceModel::by_name(&self.model).is_some()
+    }
+
     /// `None` for a USB deck recorded without a serial, which has nothing to be told apart by.
     pub fn identity(&self) -> Option<Identity> {
         match &self.connection {
@@ -114,6 +131,21 @@ impl ManagedSurface {
                 .serial_number
                 .clone()
                 .map(|serial_number| Identity::Usb { serial_number }),
+        }
+    }
+
+    pub fn misfit_reason(&self, panel: &Panel) -> String {
+        match self.layout {
+            SurfaceLayout::Grid { columns, rows }
+                if columns == panel.layout.columns && rows == panel.layout.rows =>
+            {
+                "the panel needs capabilities the device does not have".to_string()
+            }
+            SurfaceLayout::Grid { columns, rows } => format!(
+                "the panel is {}x{} and the device is {columns}x{rows}",
+                panel.layout.columns, panel.layout.rows
+            ),
+            SurfaceLayout::Freeform => "the device has no key grid".to_string(),
         }
     }
 }
@@ -140,6 +172,7 @@ impl SurfaceKind {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct AddNetworkSurface {
     pub name: String,
     pub host: String,
@@ -147,6 +180,11 @@ pub struct AddNetworkSurface {
     pub serial_number: Option<String>,
     #[serde(default)]
     pub kind: SurfaceKind,
+}
+
+pub enum Refusal {
+    Duplicate { surface_id: SurfaceId, name: String },
+    UnknownModel(String),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -222,7 +260,27 @@ impl SurfaceRegistry {
     pub fn discovered(&self, discovery_id: &str) -> Option<DiscoveredNetworkSurface> {
         self.discovered.read().unwrap().get(discovery_id).cloned()
     }
-    pub fn add_managed(&self, surface: ManagedSurface) -> ManagedSurface {
+    pub fn admit(&self, surface: ManagedSurface) -> Result<ManagedSurface, Refusal> {
+        if !surface.has_known_model() {
+            return Err(Refusal::UnknownModel(surface.model));
+        }
+        let mut managed = self.managed.write().unwrap();
+        if let Some(identity) = surface.identity() {
+            if let Some(stored) = managed
+                .values()
+                .find(|stored| stored.identity().as_ref() == Some(&identity))
+            {
+                return Err(Refusal::Duplicate {
+                    surface_id: stored.surface_id.clone(),
+                    name: stored.name.clone(),
+                });
+            }
+        }
+        managed.insert(surface.surface_id.0.clone(), surface.clone());
+        self.emit(ServerEvent::Changed);
+        Ok(surface)
+    }
+    pub fn insert_managed(&self, surface: ManagedSurface) -> ManagedSurface {
         let mut managed = self.managed.write().unwrap();
         managed.insert(surface.surface_id.0.clone(), surface.clone());
         self.emit(ServerEvent::Changed);
@@ -239,7 +297,7 @@ impl SurfaceRegistry {
             .entry(parent_id.0.clone())
             .or_default()
             .push(surface.surface_id.0.clone());
-        self.add_managed(surface)
+        self.insert_managed(surface)
     }
     pub fn deactivate_children_of(&self, parent_id: &SurfaceId) {
         let children = self
@@ -257,17 +315,18 @@ impl SurfaceRegistry {
             self.emit(ServerEvent::Changed);
         }
     }
-    pub fn set_identity(&self, surface_id: &SurfaceId, model: &StreamDeckModel) {
+    pub fn set_identity(&self, surface_id: &SurfaceId, model: impl Into<DeviceModel>) {
+        let model = model.into();
         let changed = {
             let mut managed = self.managed.write().unwrap();
             match managed.get_mut(&surface_id.0) {
                 Some(surface) => {
                     let capabilities = model.capabilities();
-                    let changed = surface.model != model.name
-                        || surface.layout != model.layout
+                    let changed = surface.model != model.name()
+                        || surface.layout != model.layout()
                         || surface.capabilities != capabilities;
-                    surface.model = model.name.to_string();
-                    surface.layout = model.layout;
+                    surface.model = model.name().to_string();
+                    surface.layout = model.layout();
                     surface.capabilities = capabilities;
                     changed
                 }
@@ -275,6 +334,8 @@ impl SurfaceRegistry {
             }
         };
         if changed {
+            self.settle_requested_panels();
+            self.log_new_problems();
             self.emit(ServerEvent::Changed);
         }
     }
@@ -318,11 +379,8 @@ impl SurfaceRegistry {
         model: impl Into<DeviceModel>,
     ) -> Result<UsbAttachment, String> {
         let model = model.into();
-        if let Some(surface) = self.managed_by_usb_serial(serial_number) {
-            return Ok(UsbAttachment {
-                surface,
-                is_new: false,
-            });
+        if let Some(stored) = self.managed_by_usb_serial(serial_number) {
+            return Ok(self.attached(&stored, model));
         }
         let candidate = self.surface_for_model(NewSurface {
             name: model.usb_name(serial_number),
@@ -332,27 +390,25 @@ impl SurfaceRegistry {
             brightness: default_brightness(),
             parent_surface_id: None,
         })?;
-        let attachment = {
-            let mut managed = self.managed.write().unwrap();
-            match managed
-                .values()
-                .find(|surface| is_usb_deck(surface, serial_number))
-            {
-                Some(existing) => UsbAttachment {
-                    surface: existing.clone(),
-                    is_new: false,
-                },
-                None => {
-                    managed.insert(candidate.surface_id.0.clone(), candidate.clone());
-                    self.emit(ServerEvent::Changed);
-                    UsbAttachment {
-                        surface: candidate,
-                        is_new: true,
-                    }
-                }
+        match self.admit(candidate) {
+            Ok(surface) => Ok(UsbAttachment {
+                surface,
+                is_new: true,
+            }),
+            Err(Refusal::Duplicate { .. }) => self.attach_usb(serial_number, model),
+            Err(Refusal::UnknownModel(name)) => {
+                unreachable!("a device model is a known model, yet `{name}` was refused")
             }
-        };
-        Ok(attachment)
+        }
+    }
+    fn attached(&self, stored: &ManagedSurface, model: DeviceModel) -> UsbAttachment {
+        self.set_identity(&stored.surface_id, model);
+        UsbAttachment {
+            surface: self
+                .managed(&stored.surface_id)
+                .unwrap_or_else(|| stored.clone()),
+            is_new: false,
+        }
     }
     /// Asks the USB driver to look at the plugged-in decks again, for a deck that was just
     /// enabled while its hardware was already connected.
@@ -376,6 +432,7 @@ impl SurfaceRegistry {
         self.deactivate(surface_id);
         let removed = self.managed.write().unwrap().remove(surface_id);
         if removed.is_some() {
+            self.log_new_problems();
             self.emit(ServerEvent::Changed);
         }
         removed
@@ -582,5 +639,97 @@ mod tests {
         assert_eq!(enabled.status, SurfaceStatus::Unavailable);
         let dialled = registry.set_enabled(&network_id.0, true).unwrap();
         assert_eq!(dialled.status, SurfaceStatus::Connecting);
+    }
+
+    #[test]
+    fn a_deck_some_device_already_holds_is_refused_and_the_caller_is_told_which() {
+        let registry = SurfaceRegistry::from_configuration(
+            vec![studio_device(), usb_deck("SERIAL-1", "Stream Deck XL")],
+            Vec::new(),
+        );
+        let mut same_endpoint = studio_device();
+        same_endpoint.surface_id = SurfaceId("another".to_string());
+        let mut same_serial = usb_deck("SERIAL-1", "Stream Deck XL");
+        same_serial.surface_id = SurfaceId("another-usb".to_string());
+
+        let Err(Refusal::Duplicate { surface_id, .. }) = registry.admit(same_endpoint) else {
+            panic!("a second device on one endpoint is not added");
+        };
+        assert_eq!(surface_id.0, "stream-deck-studio-1");
+        let Err(Refusal::Duplicate { surface_id, .. }) = registry.admit(same_serial) else {
+            panic!("a second USB deck with one serial is not added");
+        };
+        assert_eq!(surface_id.0, "usb-1");
+        assert_eq!(registry.managed_surfaces().len(), 2);
+    }
+
+    #[test]
+    fn a_model_this_daemon_does_not_know_is_refused_rather_than_turned_into_a_studio() {
+        let registry = SurfaceRegistry::from_configuration(Vec::new(), Vec::new());
+        let mut mystery = studio_device();
+        mystery.model = "Mystery Deck 9000".to_string();
+
+        assert!(matches!(
+            registry.admit(mystery),
+            Err(Refusal::UnknownModel(model)) if model == "Mystery Deck 9000"
+        ));
+        assert!(registry.managed_surfaces().is_empty());
+    }
+
+    #[test]
+    fn a_request_to_add_a_device_that_names_a_model_is_rejected_instead_of_ignored() {
+        let named = r#"{"name":"A","host":"10.0.0.1","model":"Bogus"}"#;
+        let plain = r#"{"name":"A","host":"10.0.0.1"}"#;
+
+        assert!(serde_json::from_str::<AddNetworkSurface>(named).is_err());
+        assert_eq!(
+            serde_json::from_str::<AddNetworkSurface>(plain)
+                .expect("a request without a model is fine")
+                .kind,
+            SurfaceKind::Studio
+        );
+    }
+
+    #[test]
+    fn a_stored_usb_deck_takes_the_model_its_hardware_reports_whatever_its_entry_said() {
+        let mut xl_panel = default_panel();
+        xl_panel.panel_id = PanelId("xl".to_string());
+        xl_panel.layout = crate::panels::PanelLayout {
+            columns: 8,
+            rows: 4,
+        };
+        let mut stored = usb_deck("SERIAL-1", "Stream Deck XXL");
+        stored.layout = SurfaceLayout::Freeform;
+        stored.capabilities = SurfaceCapabilities::default();
+        stored.active_panel_id = Some(xl_panel.panel_id.clone());
+        stored.requested_panel_id = stored.active_panel_id.clone();
+        let registry = SurfaceRegistry::from_configuration(vec![stored], vec![xl_panel]);
+        assert_eq!(
+            registry.problems().len(),
+            2,
+            "the typo and the panel it hid"
+        );
+
+        let attached = registry
+            .attach_usb("SERIAL-1", &STREAM_DECK_XL)
+            .expect("the deck attaches");
+
+        assert!(!attached.is_new);
+        assert_eq!(attached.surface.model, "Stream Deck XL");
+        assert_eq!(attached.surface.layout, STREAM_DECK_XL.layout);
+        assert_eq!(
+            attached.surface.active_panel_id.map(|panel| panel.0),
+            Some("xl".to_string())
+        );
+        assert_eq!(registry.problems(), Vec::new());
+    }
+
+    fn usb_deck(serial: &str, model: &str) -> ManagedSurface {
+        let mut deck = studio_device();
+        deck.surface_id = SurfaceId("usb-1".to_string());
+        deck.connection = Connection::Usb;
+        deck.serial_number = Some(serial.to_string());
+        deck.model = model.to_string();
+        deck
     }
 }

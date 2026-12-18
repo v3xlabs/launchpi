@@ -1,6 +1,8 @@
 use axum::{http::StatusCode, response::IntoResponse, Json};
 use serde::Serialize;
 
+use crate::surfaces::problems::WriteRefused;
+
 #[derive(Serialize)]
 struct ErrorResponse {
     error: String,
@@ -28,6 +30,21 @@ impl ApiError {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: error.to_string(),
+        }
+    }
+    pub fn saving(error: anyhow::Error) -> Self {
+        match error.downcast::<WriteRefused>() {
+            Ok(refused) => refused.into(),
+            Err(error) => Self::internal(error),
+        }
+    }
+}
+
+impl From<WriteRefused> for ApiError {
+    fn from(refused: WriteRefused) -> Self {
+        Self {
+            status: StatusCode::CONFLICT,
+            message: refused.to_string(),
         }
     }
 }

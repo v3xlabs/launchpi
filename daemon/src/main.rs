@@ -46,7 +46,7 @@ async fn main() {
     let state = match state::AppState::load().await {
         Ok(state) => state,
         Err(error) => {
-            error!(%error, "unable to load persistent state");
+            error!(error = %format_args!("{error:#}"), "unable to load persistent state");
             return;
         }
     };

@@ -979,7 +979,11 @@ impl PluginEngine {
                                 .filter(|device| device.parent_surface_id.is_none())
                                 .collect();
                             self.persistence
-                                .save_configuration(devices, self.surfaces.panels())
+                                .save_configuration(
+                                    devices,
+                                    self.surfaces.panels(),
+                                    self.surfaces.write_blocks(),
+                                )
                                 .map_err(|error| error.to_string())
                         });
                     if let Err(reason) = result {

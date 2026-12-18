@@ -16,6 +16,7 @@ use crate::{
         registry::SurfaceRegistry,
     },
 };
+use tracing::warn;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -32,7 +33,11 @@ impl AppState {
     pub async fn load() -> anyhow::Result<Self> {
         let (persistence, devices, panels) = Persistence::open().await?;
         let persistence = Arc::new(persistence);
-        let surfaces = Arc::new(SurfaceRegistry::from_configuration(devices, panels));
+        let surfaces = Arc::new(SurfaceRegistry::from_loaded(
+            devices,
+            panels,
+            crate::config::is_read_only(),
+        ));
         let ids = crate::config::state_directory()?.join("ids");
         surfaces
             .panel_id_mint()
@@ -118,7 +123,12 @@ impl AppState {
 
     pub fn persist_configuration(&self) -> anyhow::Result<()> {
         self.persistence
-            .save_configuration(Self::root_devices(&self.surfaces), self.surfaces.panels())
+            .save_configuration(
+                Self::root_devices(&self.surfaces),
+                self.surfaces.panels(),
+                self.surfaces.write_blocks(),
+            )
+            .inspect_err(|error| warn!(%error, "configuration was not fully written"))
     }
 
     pub fn export_panel_configuration(

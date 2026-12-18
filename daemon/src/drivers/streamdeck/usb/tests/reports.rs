@@ -189,9 +189,10 @@ async fn a_usb_xl_session_draws_reads_dims_and_survives_a_replug() {
     let panels_path = config.0.join("panels.toml");
     devices::save(&devices_path, surfaces.managed_surfaces()).expect("store the USB XL");
     panels::save(&panels_path, surfaces.panels()).expect("store its assigned panel");
-    let surfaces = Arc::new(SurfaceRegistry::from_configuration(
+    let surfaces = Arc::new(SurfaceRegistry::from_loaded(
         devices::load(&devices_path).expect("reload devices from disk"),
         panels::load(&panels_path).expect("reload panels from disk"),
+        false,
     ));
     let restored = surfaces
         .managed_by_usb_serial(SERIAL)

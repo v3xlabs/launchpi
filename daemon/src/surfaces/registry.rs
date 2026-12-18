@@ -7,6 +7,7 @@ use tokio::sync::{broadcast, mpsc, Notify};
 use tracing::warn;
 
 use crate::{
+    config::entries::Loaded,
     events::ServerEvent,
     panels::{control::Control, Panel},
     plugins::engine::{InputEvent, INPUT_QUEUE_SIZE},
@@ -18,6 +19,7 @@ use crate::{
         keys::SurfaceKeyEvent,
         logs::SurfaceLogEntry,
         managed::{DiscoveredNetworkSurface, ManagedSurface},
+        problems::{ConfigFacts, ProblemWatch},
     },
     variables::VariableStore,
 };
@@ -26,6 +28,7 @@ pub struct SurfaceRegistry {
     pub(super) discovered: RwLock<HashMap<String, DiscoveredNetworkSurface>>,
     pub(super) managed: RwLock<HashMap<String, ManagedSurface>>,
     pub(super) panels: RwLock<Vec<Panel>>,
+    pub(super) facts: ConfigFacts,
     pub(super) active_connections: RwLock<HashMap<String, ActiveConnection>>,
     pub(super) key_states: RwLock<HashMap<(String, u8), bool>>,
     /// Who holds each key and dial down; `key_states` and `dial_presses` follow what it says.
@@ -54,34 +57,42 @@ pub struct SurfaceRegistry {
     pub(super) surface_ids: IdMint,
     pub(super) panel_ids: IdMint,
     pub(super) next_log_sequence: AtomicU64,
+    pub(super) problem_watch: Mutex<ProblemWatch>,
 }
 
 impl SurfaceRegistry {
-    pub fn from_configuration(mut devices: Vec<ManagedSurface>, mut panels: Vec<Panel>) -> Self {
-        let mut seen_panels = HashSet::new();
-        panels.retain(|panel| {
-            let is_first = seen_panels.insert(panel.panel_id.0.clone());
-            if !is_first {
-                warn!(panel_id = %panel.panel_id.0, "a later panel repeats an id and is dropped");
-            }
-            is_first
-        });
-        let mut seen_identities = HashSet::new();
-        devices.retain(|device| {
-            device
-                .identity()
-                .is_none_or(|identity| seen_identities.insert(identity))
-        });
+    #[cfg(test)]
+    pub fn from_configuration(devices: Vec<ManagedSurface>, panels: Vec<Panel>) -> Self {
+        Self::from_loaded(
+            Loaded::from_values(devices, std::path::Path::new("devices.toml")),
+            Loaded::from_values(panels, std::path::Path::new("panels.toml")),
+            false,
+        )
+    }
+
+    pub fn from_loaded(
+        mut devices: Loaded<ManagedSurface>,
+        mut panels: Loaded<Panel>,
+        is_generated: bool,
+    ) -> Self {
+        let device_sources = devices
+            .entries
+            .iter()
+            .map(|entry| (entry.value.surface_id.clone(), entry.source.clone()))
+            .collect();
+        let skipped_devices = std::mem::take(&mut devices.skipped);
+        let skipped_panels = std::mem::take(&mut panels.skipped);
+        let mut devices = devices.into_values();
+        let panels = panels.into_values();
         for device in &mut devices {
             device.active_panel_id = device.effective_panel(&panels);
-            if let (None, Some(requested)) = (&device.active_panel_id, &device.requested_panel_id) {
-                warn!(
-                    surface_id = %device.surface_id.0,
-                    requested = %requested.0,
-                    "the saved panel is missing or does not fit, the device stays unassigned"
-                );
-            }
         }
+        let facts = ConfigFacts::new(
+            is_generated,
+            skipped_panels,
+            skipped_devices,
+            device_sources,
+        );
         let surface_ids = IdMint::seeded(
             "surface-",
             devices.iter().map(|device| device.surface_id.0.as_str()),
@@ -91,7 +102,7 @@ impl SurfaceRegistry {
             panels.iter().map(|panel| panel.panel_id.0.as_str()),
         );
         let (input, input_receiver) = mpsc::channel(INPUT_QUEUE_SIZE);
-        Self {
+        let registry = Self {
             discovered: RwLock::default(),
             managed: RwLock::new(
                 devices
@@ -120,7 +131,11 @@ impl SurfaceRegistry {
             surface_ids,
             panel_ids,
             next_log_sequence: AtomicU64::new(0),
-        }
+            facts,
+            problem_watch: Mutex::default(),
+        };
+        registry.log_new_problems();
+        registry
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ServerEvent> {
@@ -162,7 +177,6 @@ mod tests {
     use crate::{
         drivers::streamdeck::model::STREAM_DECK_XL,
         identifiers::SurfaceId,
-        panels::PanelLayout,
         surfaces::{
             fixtures::{default_panel, studio_device},
             managed::{Connection, NewSurface},
@@ -208,26 +222,5 @@ mod tests {
         assert!(registry
             .managed(&SurfaceId("stream-deck-studio-1".to_string()))
             .is_some());
-    }
-
-    #[test]
-    fn a_later_panel_repeating_an_id_is_dropped_so_lookup_and_delete_see_one_panel() {
-        let first = default_panel();
-        let mut second = default_panel();
-        second.layout = PanelLayout {
-            columns: 8,
-            rows: 4,
-        };
-        let registry = SurfaceRegistry::from_configuration(Vec::new(), vec![first, second]);
-
-        assert_eq!(registry.panels().len(), 1);
-        assert_eq!(
-            registry.panel("panel-1").map(|panel| panel.layout.columns),
-            Some(16)
-        );
-
-        registry.remove_panel("panel-1");
-
-        assert!(registry.panels().is_empty());
     }
 }

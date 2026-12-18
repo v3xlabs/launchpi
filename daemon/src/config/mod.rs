@@ -1,5 +1,6 @@
 pub mod changes;
 pub mod devices;
+pub mod entries;
 pub mod nix;
 pub mod panels;
 pub mod plugins;

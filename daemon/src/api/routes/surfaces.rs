@@ -14,11 +14,7 @@ use tokio::sync::broadcast::error::RecvError;
 use crate::{
     api::{error::ApiError, routes::config::ExportQuery},
     config::{device_discovery_enabled, is_read_only},
-    drivers::streamdeck::{
-        key_image,
-        model::{model_by_name, STREAM_DECK_STUDIO},
-        tcp::session,
-    },
+    drivers::streamdeck::{key_image, model::model_by_name, tcp::session},
     identifiers::{PanelId, SurfaceId},
     panels::{
         control::Control, dial::PanelDial, rendered_state::RenderedState, Panel, PanelLayout,
@@ -31,9 +27,10 @@ use crate::{
         inventory::DeviceInventory,
         layout::SurfaceCapabilities,
         managed::{
-            default_brightness, AddNetworkSurface, Connection, ManagedSurface, NewSurface,
+            default_brightness, AddNetworkSurface, Connection, ManagedSurface, NewSurface, Refusal,
             UpdateSurface,
         },
+        problems::ConfigProblem,
     },
 };
 
@@ -79,6 +76,7 @@ struct ConfigurationStatus {
     mode: ConfigurationMode,
     discovery: bool,
     changes: usize,
+    problems: Vec<ConfigProblem>,
 }
 
 #[derive(Serialize)]
@@ -137,6 +135,7 @@ async fn list_devices(State(state): State<AppState>) -> Result<Json<InventoryRes
         changes: state
             .configuration_change_count()
             .map_err(ApiError::internal)?,
+        problems: state.surfaces.problems(),
     };
     Ok(Json(InventoryResponse { inventory, config }))
 }
@@ -214,6 +213,7 @@ async fn add_device(
     State(state): State<AppState>,
     Json(request): Json<AddNetworkSurface>,
 ) -> Result<Json<ManagedSurface>, ApiError> {
+    state.surfaces.write_blocks().check()?;
     let model = request.kind.model();
     let surface = state
         .surfaces
@@ -229,8 +229,8 @@ async fn add_device(
             parent_surface_id: None,
         })
         .map_err(|error| ApiError::internal(anyhow::anyhow!(error)))?;
-    let surface = state.surfaces.add_managed(surface);
-    let _ = state.persist_configuration();
+    let surface = state.surfaces.admit(surface)?;
+    state.persist_configuration().map_err(ApiError::saving)?;
     session::start_connection_monitor(state, surface.clone());
     Ok(Json(surface))
 }
@@ -239,19 +239,13 @@ async fn add_discovered_device(
     State(state): State<AppState>,
     Path(discovery_id): Path<String>,
 ) -> Result<Json<ManagedSurface>, ApiError> {
+    state.surfaces.write_blocks().check()?;
     let discovered = state
         .surfaces
         .discovered(&discovery_id)
         .ok_or_else(|| ApiError::not_found("discovered Stream Deck Studio"))?;
-    if let Some(existing) = state
-        .surfaces
-        .managed_by_endpoint(&discovered.host, discovered.port)
-    {
-        return Ok(Json(existing));
-    }
-    // Discovery only advertises a model name. Anything it does not name is assumed to be a Studio,
-    // which is what it was before probing existed; connecting corrects the identity either way.
-    let model = model_by_name(&discovered.model).unwrap_or(&STREAM_DECK_STUDIO);
+    let model = model_by_name(&discovered.model)
+        .ok_or_else(|| Refusal::UnknownModel(discovered.model.clone()))?;
     let surface = state
         .surfaces
         .surface_for_model(NewSurface {
@@ -266,8 +260,8 @@ async fn add_discovered_device(
             parent_surface_id: None,
         })
         .map_err(|error| ApiError::internal(anyhow::anyhow!(error)))?;
-    let surface = state.surfaces.add_managed(surface);
-    let _ = state.persist_configuration();
+    let surface = state.surfaces.admit(surface)?;
+    state.persist_configuration().map_err(ApiError::saving)?;
     session::start_connection_monitor(state, surface.clone());
     Ok(Json(surface))
 }
@@ -277,11 +271,12 @@ async fn update_device(
     Path(surface_id): Path<String>,
     Json(request): Json<UpdateSurface>,
 ) -> Result<Json<ManagedSurface>, ApiError> {
+    state.surfaces.write_blocks().check()?;
     let surface = state
         .surfaces
         .set_enabled(&surface_id, request.is_enabled)
         .ok_or_else(|| ApiError::not_found("managed device"))?;
-    let _ = state.persist_configuration();
+    state.persist_configuration().map_err(ApiError::saving)?;
     if request.is_enabled {
         // A USB deck is not dialled. Enabling it asks the USB driver to look at what is plugged in.
         match surface.connection {
@@ -295,11 +290,12 @@ async fn remove_device(
     State(state): State<AppState>,
     Path(surface_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    state.surfaces.write_blocks().check()?;
     state
         .surfaces
         .remove_managed(&surface_id)
         .ok_or_else(|| ApiError::not_found("managed device"))?;
-    let _ = state.persist_configuration();
+    state.persist_configuration().map_err(ApiError::saving)?;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn assign_active_panel(
@@ -307,11 +303,12 @@ async fn assign_active_panel(
     Path(surface_id): Path<String>,
     Json(request): Json<AssignPanelRequest>,
 ) -> Result<Json<ManagedSurface>, ApiError> {
+    state.surfaces.write_blocks().check()?;
     let device = state
         .surfaces
         .assign_active_panel(&surface_id, &request.panel_id)
         .map_err(ApiError::bad_request)?;
-    let _ = state.persist_configuration();
+    state.persist_configuration().map_err(ApiError::saving)?;
     Ok(Json(device))
 }
 
@@ -336,6 +333,23 @@ async fn device_input(
 ) -> Result<StatusCode, ApiError> {
     state.surfaces.record_input(&SurfaceId(surface_id), input)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+impl From<Refusal> for ApiError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Duplicate { surface_id, name } => Self {
+                status: StatusCode::CONFLICT,
+                message: format!(
+                    "this deck is already added as \"{name}\" ({}), which was kept",
+                    surface_id.0
+                ),
+            },
+            Refusal::UnknownModel(model) => {
+                Self::bad_request(format!("the model \"{model}\" is not a known model"))
+            }
+        }
+    }
 }
 
 impl From<SurfaceInputError> for ApiError {
@@ -371,11 +385,12 @@ async fn set_surface_brightness(
     State(state): State<AppState>,
     Json(request): Json<SetSurfaceBrightnessRequest>,
 ) -> Result<Json<Vec<ManagedSurface>>, ApiError> {
+    state.surfaces.write_blocks().check()?;
     let surfaces = state
         .surfaces
         .set_brightness_for(&request.surface_ids, request.brightness)
         .map_err(ApiError::bad_request)?;
-    state.persist_configuration().map_err(ApiError::internal)?;
+    state.persist_configuration().map_err(ApiError::saving)?;
     Ok(Json(surfaces))
 }
 
@@ -383,6 +398,7 @@ async fn create_panel(
     State(state): State<AppState>,
     Json(request): Json<PanelRequest>,
 ) -> Result<Json<Panel>, ApiError> {
+    state.surfaces.write_blocks().check()?;
     let panel = Panel {
         panel_id: state
             .surfaces
@@ -399,7 +415,7 @@ async fn create_panel(
         .surfaces
         .upsert_panel(panel)
         .map_err(ApiError::bad_request)?;
-    let _ = state.persist_configuration();
+    state.persist_configuration().map_err(ApiError::saving)?;
     Ok(Json(panel))
 }
 async fn update_panel(
@@ -407,6 +423,7 @@ async fn update_panel(
     Path(panel_id): Path<String>,
     Json(request): Json<PanelRequest>,
 ) -> Result<Json<Panel>, ApiError> {
+    state.surfaces.write_blocks().check()?;
     if state.surfaces.panel(&panel_id).is_none() {
         return Err(ApiError::not_found("panel"));
     }
@@ -423,18 +440,19 @@ async fn update_panel(
         .surfaces
         .upsert_panel(panel)
         .map_err(ApiError::bad_request)?;
-    let _ = state.persist_configuration();
+    state.persist_configuration().map_err(ApiError::saving)?;
     Ok(Json(panel))
 }
 async fn delete_panel(
     State(state): State<AppState>,
     Path(panel_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    state.surfaces.write_blocks().check()?;
     state
         .surfaces
         .remove_panel(&panel_id)
         .ok_or_else(|| ApiError::not_found("panel"))?;
-    let _ = state.persist_configuration();
+    state.persist_configuration().map_err(ApiError::saving)?;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn export_panel_configuration(
@@ -448,7 +466,7 @@ async fn export_panel_configuration(
         .ok_or_else(|| ApiError::not_found("panel"))
 }
 async fn save_configuration(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
-    state.persist_configuration().map_err(ApiError::internal)?;
+    state.persist_configuration().map_err(ApiError::saving)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

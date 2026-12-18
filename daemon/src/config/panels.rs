@@ -4,13 +4,14 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::write_toml,
-    identifiers::{AssetId, ControlId, PanelId},
+    config::{entries::Loaded, write_toml},
+    identifiers::{AssetId, ControlId},
     panels::{
         dial::{full_ring, PanelDial},
         rendered_state::{Anchor9, ColorBinding, Edge, Fit, Layer, RgbaColor},
         Panel,
     },
+    surfaces::problems::ConfigProblemKind,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -29,7 +30,6 @@ struct LegacyDialsDocument {
 
 #[derive(Deserialize)]
 struct LegacyPanelDials {
-    panel_id: PanelId,
     #[serde(default)]
     dial_colors: Vec<RgbaColor>,
     #[serde(default)]
@@ -54,7 +54,6 @@ struct LegacyLayersDocument {
 
 #[derive(Deserialize)]
 struct LegacyPanelStates {
-    panel_id: PanelId,
     #[serde(default)]
     controls: Vec<LegacyControlStates>,
 }
@@ -183,16 +182,16 @@ impl LegacyState {
 /// Black at this alpha leaves art at the 45% the rasteriser used to multiply it by.
 const ART_SCRIM_ALPHA: u8 = 140;
 
-pub fn load(path: &Path) -> Result<Vec<Panel>> {
+pub fn load(path: &Path) -> Result<Loaded<Panel>> {
     if !path.exists() {
-        return Ok(Vec::new());
+        return Ok(Loaded::from_values(Vec::new(), path));
     }
     let contents =
         fs::read_to_string(path).with_context(|| format!("unable to read {}", path.display()))?;
-    parse(&contents).with_context(|| format!("unable to parse {}", path.display()))
+    parse(&contents, path).with_context(|| format!("unable to parse {}", path.display()))
 }
 
-fn parse(contents: &str) -> Result<Vec<Panel>> {
+pub fn parse(contents: &str, file: &Path) -> Result<Loaded<Panel>> {
     let config: PanelsDocument = toml::from_str(contents)?;
     if !SUPPORTED_PANEL_VERSIONS.contains(&config.version) {
         anyhow::bail!("unsupported panel configuration version {}", config.version);
@@ -206,21 +205,30 @@ fn parse(contents: &str) -> Result<Vec<Panel>> {
         let legacy: LegacyLayersDocument = toml::from_str(contents)?;
         adopt_legacy_layers(&mut panels, legacy.panels);
     }
-    for panel in &panels {
-        crate::surfaces::panels::validate_panel(panel).map_err(anyhow::Error::msg)?;
-    }
-    Ok(panels)
+    Ok(Loaded::keep_first(
+        panels,
+        file,
+        |panel| vec![panel.panel_id.clone()],
+        |panel| (panel.panel_id.0.clone(), panel.name.clone()),
+        |panel_id| {
+            (
+                ConfigProblemKind::DuplicatePanelId,
+                format!("the id {}", panel_id.0),
+            )
+        },
+    )
+    .keep_valid(
+        ConfigProblemKind::InvalidPanel,
+        |panel| (panel.panel_id.0.clone(), panel.name.clone()),
+        |panel| crate::surfaces::panels::validate_panel(&panel).map(|()| panel),
+    ))
 }
 
 fn adopt_legacy_dials(panels: &mut [Panel], legacy: Vec<LegacyPanelDials>) {
-    for entry in legacy {
-        let Some(panel) = panels
-            .iter_mut()
-            .find(|panel| panel.panel_id == entry.panel_id)
-            .filter(|panel| panel.dials.is_empty())
-        else {
+    for (panel, entry) in panels.iter_mut().zip(legacy) {
+        if !panel.dials.is_empty() {
             continue;
-        };
+        }
         let levels = entry.dial_ring_levels;
         panel.dials = entry
             .dial_colors
@@ -240,13 +248,7 @@ fn adopt_legacy_dials(panels: &mut [Panel], legacy: Vec<LegacyPanelDials>) {
 /// Only a state that arrived with no stack is rebuilt, so a file that already speaks version 5 is
 /// never second-guessed by the reader.
 fn adopt_legacy_layers(panels: &mut [Panel], legacy: Vec<LegacyPanelStates>) {
-    for entry in legacy {
-        let Some(panel) = panels
-            .iter_mut()
-            .find(|panel| panel.panel_id == entry.panel_id)
-        else {
-            continue;
-        };
+    for (panel, entry) in panels.iter_mut().zip(legacy) {
         for control in entry.controls {
             let Some(target) = panel
                 .controls
@@ -289,8 +291,13 @@ mod tests {
     use super::*;
     use crate::{
         bindings::action::{Action, ActionBinding, ActionTrigger},
+        config::entries::Cause,
         surfaces::fixtures::default_panel,
     };
+
+    fn parse(contents: &str) -> Result<Vec<Panel>> {
+        super::parse(contents, Path::new("panels.toml")).map(Loaded::into_values)
+    }
 
     const LEGACY_DOCUMENT: &str = r#"
 version = 3
@@ -503,7 +510,9 @@ scale_percent = 32
         }];
         let rendered = render(vec![panel]).expect("the invalid data still has a TOML form");
 
-        assert!(parse(&rendered).is_err());
+        let loaded = super::parse(&rendered, Path::new("panels.toml")).expect("the file loads");
+        assert!(loaded.entries.is_empty());
+        assert!(matches!(loaded.skipped[0].cause, Cause::Invalid(_)));
     }
 
     fn version_four_state(state: &str) -> String {
@@ -540,5 +549,49 @@ row = 0
 {state}
 "#
         )
+    }
+
+    fn second_row(document: &str) -> &str {
+        document
+            .split_once("version = ")
+            .expect("the document has a version")
+            .1
+            .split_once('\n')
+            .expect("the version has a line")
+            .1
+    }
+
+    #[test]
+    fn a_later_row_with_a_repeated_id_is_skipped_before_it_is_checked() {
+        let valid = version_four_state("is_pressed = false").replace("version = 4", "version = 5");
+        let broken = valid.replace("columns = 1", "columns = 0");
+        let document = format!("{valid}{}", second_row(&broken));
+
+        let loaded = super::parse(&document, Path::new("panels.toml"))
+            .expect("a broken row that repeats an id does not stop the file loading");
+
+        assert_eq!(loaded.entries.len(), 1);
+        assert_eq!(loaded.entries[0].value.layout.columns, 1);
+        assert_eq!(loaded.skipped.len(), 1);
+        assert_eq!(loaded.skipped[0].source.entry(), 2);
+        assert!(matches!(
+            &loaded.skipped[0].cause,
+            Cause::Repeats { kept_source, .. } if kept_source.entry() == 1
+        ));
+    }
+
+    #[test]
+    fn a_skipped_row_does_not_lend_its_states_to_the_row_that_was_kept() {
+        let first = version_four_state("is_pressed = false");
+        let second = version_four_state("text = \"Leak\"\nis_pressed = false");
+        let document = format!("{first}{}", second_row(&second));
+
+        let loaded = super::parse(&document, Path::new("panels.toml")).expect("the file loads");
+
+        assert_eq!(loaded.entries.len(), 1);
+        assert!(loaded.entries[0].value.controls[0]
+            .default_state
+            .layers
+            .is_empty());
     }
 }

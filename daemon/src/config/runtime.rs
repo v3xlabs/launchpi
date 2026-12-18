@@ -30,7 +30,10 @@ impl RuntimeStatusStore {
 
     /// Restores the connection status each device was last seen in, so a device that was
     /// unreachable before a restart still reads as unreachable until the first reconnect answers.
-    pub async fn apply(&self, devices: &mut [ManagedSurface]) -> Result<()> {
+    pub async fn apply<'a>(
+        &self,
+        devices: impl IntoIterator<Item = &'a mut ManagedSurface>,
+    ) -> Result<()> {
         let runtime: HashMap<_, _> = sqlx::query_as::<_, (String, String, Option<String>)>(
             "SELECT surface_id, status, last_error FROM surface_runtime",
         )

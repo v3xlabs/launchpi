@@ -4,12 +4,13 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::write_toml,
-    drivers::{streamdeck::model::STREAM_DECK, DeviceModel},
+    config::{entries::Loaded, write_toml},
+    drivers::DeviceModel,
     identifiers::{PanelId, SurfaceId},
     surfaces::{
         layout::{SurfaceCapabilities, SurfaceLayout},
-        managed::{Connection, ConnectionKind, ManagedSurface, SurfaceStatus},
+        managed::{Connection, ConnectionKind, Identity, ManagedSurface, SurfaceStatus},
+        problems::ConfigProblemKind,
     },
 };
 
@@ -42,6 +43,31 @@ struct ConfiguredDevice {
     is_enabled: bool,
 }
 
+#[derive(Eq, Hash, PartialEq)]
+enum DeviceKey {
+    Id(SurfaceId),
+    Identity(Identity),
+}
+
+impl ConfiguredDevice {
+    fn keys(&self) -> Vec<DeviceKey> {
+        let identity = match self.connection_kind {
+            ConnectionKind::Network => self
+                .host
+                .clone()
+                .zip(self.port)
+                .map(|(host, port)| Identity::Network { host, port }),
+            ConnectionKind::Usb => self
+                .serial_number
+                .clone()
+                .filter(|serial_number| !serial_number.is_empty())
+                .map(|serial_number| Identity::Usb { serial_number }),
+        };
+        std::iter::once(DeviceKey::Id(self.surface_id.clone()))
+            .chain(identity.map(DeviceKey::Identity))
+            .collect()
+    }
+}
 impl TryFrom<ConfiguredDevice> for ManagedSurface {
     type Error = anyhow::Error;
 
@@ -84,10 +110,12 @@ impl TryFrom<ConfiguredDevice> for ManagedSurface {
             serial_number: device.serial_number,
             layout: device
                 .layout
-                .unwrap_or_else(|| model.map_or(STREAM_DECK.layout, DeviceModel::layout)),
-            capabilities: device.capabilities.unwrap_or_else(|| {
-                model.map_or(STREAM_DECK.capabilities(), DeviceModel::capabilities)
-            }),
+                .or_else(|| model.map(DeviceModel::layout))
+                .unwrap_or(SurfaceLayout::Freeform),
+            capabilities: device
+                .capabilities
+                .or_else(|| model.map(DeviceModel::capabilities))
+                .unwrap_or_default(),
             model: device.model,
             requested_panel_id: device.active_panel_id.clone(),
             active_panel_id: device.active_panel_id,
@@ -168,17 +196,17 @@ struct LegacySurfacesDocument {
     surfaces: Vec<ConfiguredDevice>,
 }
 
-pub fn load(path: &Path) -> Result<Vec<ManagedSurface>> {
+pub fn load(path: &Path) -> Result<Loaded<ManagedSurface>> {
     if !path.exists() {
         return load_legacy_surfaces(&path.with_file_name("surfaces.toml"));
     }
     let contents =
         fs::read_to_string(path).with_context(|| format!("unable to read {}", path.display()))?;
-    parse(&contents).with_context(|| format!("unable to parse {}", path.display()))
+    parse(&contents, path).with_context(|| format!("unable to parse {}", path.display()))
 }
 
 /// Reads a `devices.toml` document of any version this build understands.
-pub fn parse(contents: &str) -> Result<Vec<ManagedSurface>> {
+pub fn parse(contents: &str, file: &Path) -> Result<Loaded<ManagedSurface>> {
     let config: DevicesDocument = toml::from_str(contents)?;
     if !matches!(config.version, 1..=USB_DEVICES_VERSION) {
         anyhow::bail!(
@@ -186,23 +214,43 @@ pub fn parse(contents: &str) -> Result<Vec<ManagedSurface>> {
             config.version
         );
     }
-    if let Some(device) = config.devices.iter().find(|device| device.brightness > 100) {
-        anyhow::bail!(
-            "device {} has brightness {}, expected 0 through 100",
-            device.surface_id.0,
-            device.brightness
-        );
-    }
-    config
-        .devices
-        .into_iter()
-        .map(ManagedSurface::try_from)
-        .collect()
+    Ok(read(config.devices, file))
 }
 
-fn load_legacy_surfaces(path: &Path) -> Result<Vec<ManagedSurface>> {
+fn read(rows: Vec<ConfiguredDevice>, file: &Path) -> Loaded<ManagedSurface> {
+    Loaded::keep_first(
+        rows,
+        file,
+        ConfiguredDevice::keys,
+        |device| (device.surface_id.0.clone(), device.name.clone()),
+        |key| match key {
+            DeviceKey::Id(surface_id) => (
+                ConfigProblemKind::DuplicateSurfaceId,
+                format!("the id {}", surface_id.0),
+            ),
+            DeviceKey::Identity(identity) => {
+                (ConfigProblemKind::DuplicateEndpoint, identity.to_string())
+            }
+        },
+    )
+    .keep_valid(
+        ConfigProblemKind::InvalidDevice,
+        |device| (device.surface_id.0.clone(), device.name.clone()),
+        |device| {
+            if device.brightness > 100 {
+                anyhow::bail!(
+                    "brightness is {}, expected 0 through 100",
+                    device.brightness
+                );
+            }
+            ManagedSurface::try_from(device)
+        },
+    )
+}
+
+fn load_legacy_surfaces(path: &Path) -> Result<Loaded<ManagedSurface>> {
     if !path.exists() {
-        return Ok(Vec::new());
+        return Ok(Loaded::from_values(Vec::new(), path));
     }
 
     let contents =
@@ -210,11 +258,7 @@ fn load_legacy_surfaces(path: &Path) -> Result<Vec<ManagedSurface>> {
     let config: LegacySurfacesDocument =
         toml::from_str(&contents).with_context(|| format!("unable to parse {}", path.display()))?;
 
-    config
-        .surfaces
-        .into_iter()
-        .map(ManagedSurface::try_from)
-        .collect()
+    Ok(read(config.surfaces, path))
 }
 
 pub fn save(path: &Path, devices: Vec<ManagedSurface>) -> Result<()> {
@@ -243,6 +287,11 @@ fn document(devices: Vec<ManagedSurface>) -> PersistedDevicesDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::entries::Cause;
+
+    fn parse(contents: &str) -> Result<Vec<ManagedSurface>> {
+        super::parse(contents, Path::new("devices.toml")).map(Loaded::into_values)
+    }
 
     #[test]
     fn saving_keeps_a_reference_that_fails_and_leaves_an_omitted_one_omitted() {
@@ -382,9 +431,15 @@ is_enabled = false
     #[test]
     fn a_device_that_contradicts_its_connection_kind_is_refused_by_name() {
         let refused = |device: &str| {
-            parse(&format!("version = 3\n[[devices]]\nsurface_id = \"deck\"\nname = \"Deck\"\nmodel = \"Stream Deck XL\"\nis_enabled = true\n{device}"))
-                .expect_err("the document is refused")
-                .to_string()
+            let loaded = super::parse(
+                &format!("version = 3\n[[devices]]\nsurface_id = \"deck\"\nname = \"Deck\"\nmodel = \"Stream Deck XL\"\nis_enabled = true\n{device}"),
+                Path::new("devices.toml"),
+            )
+            .expect("the file loads");
+            match &loaded.skipped[0].cause {
+                Cause::Invalid(reason) => reason.clone(),
+                cause => panic!("expected an invalid row, got {cause:?}"),
+            }
         };
 
         assert!(
