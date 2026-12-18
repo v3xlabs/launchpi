@@ -1,9 +1,23 @@
 use std::{
     fs,
-    io::Write,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
 };
+
+use crate::config::{create_directory, DirectoryError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum IdMintError {
+    #[error(transparent)]
+    Directory(#[from] DirectoryError),
+    #[error("{}: {error}", path.display())]
+    Read { path: PathBuf, error: io::Error },
+    #[error("{} does not hold a number", path.display())]
+    NotANumber { path: PathBuf },
+    #[error("{}: {error}", path.display())]
+    Write { path: PathBuf, error: io::Error },
+}
 
 pub struct IdMint {
     prefix: &'static str,
@@ -25,21 +39,20 @@ impl IdMint {
         }
     }
 
-    pub fn keep_in(&self, path: PathBuf) -> Result<(), String> {
+    pub fn keep_in(&self, path: PathBuf) -> Result<(), IdMintError> {
         if let Some(directory) = path.parent() {
-            crate::config::create_directory(directory)
-                .map_err(|error| format!("{}: {error}", directory.display()))?;
+            create_directory(directory)?;
         }
         match fs::read_to_string(&path) {
             Ok(text) => {
                 let saved = text
                     .trim()
                     .parse()
-                    .map_err(|_| format!("{} does not hold a number", path.display()))?;
+                    .map_err(|_| IdMintError::NotANumber { path: path.clone() })?;
                 self.raise_to(saved);
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("{}: {error}", path.display())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(IdMintError::Read { path, error }),
         }
         Self::write_mark(&path, self.last())?;
         let _ = self.kept_in.set(path);
@@ -50,7 +63,7 @@ impl IdMint {
         *self.lock()
     }
 
-    pub fn mint(&self, is_taken: impl Fn(&str) -> bool) -> Result<String, String> {
+    pub fn mint(&self, is_taken: impl Fn(&str) -> bool) -> Result<String, IdMintError> {
         let mut last = self.lock();
         let mut number = *last;
         let id = loop {
@@ -76,19 +89,22 @@ impl IdMint {
         self.last.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write_mark(path: &Path, number: u64) -> Result<(), String> {
+    fn write_mark(path: &Path, number: u64) -> Result<(), IdMintError> {
         let temp = path.with_extension("tmp");
-        let write = || -> std::io::Result<()> {
+        let write = || -> io::Result<()> {
             let mut file = fs::File::create(&temp)?;
             file.write_all(number.to_string().as_bytes())?;
             file.sync_all()?;
             fs::rename(&temp, path)?;
             path.parent().map_or(Ok(()), Self::sync_directory)
         };
-        write().map_err(|error| format!("{}: {error}", path.display()))
+        write().map_err(|error| IdMintError::Write {
+            path: path.to_path_buf(),
+            error,
+        })
     }
 
-    fn sync_directory(directory: &Path) -> std::io::Result<()> {
+    fn sync_directory(directory: &Path) -> io::Result<()> {
         fs::File::open(directory)?.sync_all()
     }
 
@@ -108,18 +124,18 @@ mod tests {
         let mark = directory.join("panel");
         let mint = IdMint::seeded("panel-", []);
         mint.keep_in(mark.clone()).expect("a writable directory");
-        assert_eq!(mint.mint(|_| false), Ok("panel-1".to_string()));
+        assert_eq!(mint.mint(|_| false).expect("an id"), "panel-1");
 
         fs::create_dir(mark.with_extension("tmp")).expect("something in the way of the write");
         assert!(mint.mint(|_| false).is_err());
         assert_eq!(mint.last(), 1);
 
         fs::remove_dir(mark.with_extension("tmp")).expect("the way is clear again");
-        assert_eq!(mint.mint(|_| false), Ok("panel-2".to_string()));
+        assert_eq!(mint.mint(|_| false).expect("an id"), "panel-2");
 
         let restarted = IdMint::seeded("panel-", []);
         restarted.keep_in(mark).expect("the saved mark reads back");
-        assert_eq!(restarted.mint(|_| false), Ok("panel-3".to_string()));
+        assert_eq!(restarted.mint(|_| false).expect("an id"), "panel-3");
         fs::remove_dir_all(&directory).expect("clean up");
     }
 }

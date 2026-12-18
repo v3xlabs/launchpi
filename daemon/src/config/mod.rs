@@ -10,7 +10,7 @@ pub mod store;
 pub mod values;
 
 use std::{
-    env, fs,
+    env, fs, io,
     path::{Path, PathBuf},
 };
 
@@ -72,8 +72,19 @@ pub fn state_directory() -> Result<PathBuf> {
     Ok(PathBuf::from(home).join(".local/state/launchpi"))
 }
 
-pub fn create_directory(path: &Path) -> std::io::Result<()> {
-    let path = std::path::absolute(path)?;
+#[derive(Debug, thiserror::Error)]
+pub enum DirectoryError {
+    #[error("{}: {error}", path.display())]
+    Create { path: PathBuf, error: io::Error },
+    #[error("{}: {error}", path.display())]
+    Sync { path: PathBuf, error: io::Error },
+}
+
+pub fn create_directory(path: &Path) -> std::result::Result<(), DirectoryError> {
+    let path = std::path::absolute(path).map_err(|error| DirectoryError::Create {
+        path: path.to_path_buf(),
+        error,
+    })?;
     let mut missing = Vec::new();
     let mut ancestor = Some(path.as_path());
     while let Some(directory) = ancestor.filter(|directory| !directory.exists()) {
@@ -83,11 +94,21 @@ pub fn create_directory(path: &Path) -> std::io::Result<()> {
     for directory in missing.into_iter().rev() {
         match fs::create_dir(directory) {
             Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(DirectoryError::Create {
+                    path: directory.to_path_buf(),
+                    error,
+                })
+            }
         }
         if let Some(parent) = directory.parent() {
-            fs::File::open(parent)?.sync_all()?;
+            fs::File::open(parent)
+                .and_then(|parent| parent.sync_all())
+                .map_err(|error| DirectoryError::Sync {
+                    path: parent.to_path_buf(),
+                    error,
+                })?;
         }
     }
     Ok(())
@@ -111,9 +132,11 @@ mod tests {
     fn a_missing_relative_directory_two_levels_deep_is_created() {
         let root = PathBuf::from(format!("launchpi-relative-{}", std::process::id()));
 
-        create_directory(&root.join("state").join("ids")).expect("a relative directory");
+        let created = create_directory(&root.join("state").join("ids"));
 
-        assert!(root.join("state").join("ids").is_dir());
+        let exists = root.join("state").join("ids").is_dir();
         fs::remove_dir_all(&root).expect("clean up");
+        created.expect("a relative directory");
+        assert!(exists);
     }
 }

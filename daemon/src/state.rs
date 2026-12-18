@@ -39,14 +39,8 @@ impl AppState {
             crate::config::is_read_only(),
         ));
         let ids = crate::config::state_directory()?.join("ids");
-        surfaces
-            .panel_id_mint()
-            .keep_in(ids.join("panel"))
-            .map_err(anyhow::Error::msg)?;
-        surfaces
-            .surface_id_mint()
-            .keep_in(ids.join("surface"))
-            .map_err(anyhow::Error::msg)?;
+        surfaces.panel_id_mint().keep_in(ids.join("panel"))?;
+        surfaces.surface_id_mint().keep_in(ids.join("surface"))?;
         let config_directory = crate::config::config_directory()?;
         let directory = PluginDirectory::open(&config_directory)?;
         // The engine repaints when bytes land, so the store needs a way to say so.

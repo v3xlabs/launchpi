@@ -6,7 +6,7 @@ use crate::{
     identifiers::PanelId,
     panels::{Panel, PanelLayout},
     surfaces::{
-        ids::IdMint,
+        ids::{IdMint, IdMintError},
         layout::{SurfaceCapabilities, SurfaceLayout},
         logs::SurfaceLogLevel,
         managed::ManagedSurface,
@@ -28,7 +28,7 @@ impl SurfaceRegistry {
             .cloned()
     }
 
-    pub fn create_panel_id(&self) -> Result<PanelId, String> {
+    pub fn create_panel_id(&self) -> Result<PanelId, IdMintError> {
         let panels = self.panels.read().unwrap();
         self.panel_ids
             .mint(|id| panels.iter().any(|panel| panel.panel_id.0 == id))

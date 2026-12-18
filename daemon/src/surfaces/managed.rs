@@ -14,7 +14,7 @@ use crate::{
     identifiers::{PanelId, SurfaceId},
     panels::Panel,
     surfaces::{
-        ids::IdMint,
+        ids::{IdMint, IdMintError},
         layout::{SurfaceCapabilities, SurfaceLayout},
         logs::SurfaceLogLevel,
         registry::SurfaceRegistry,
@@ -209,7 +209,7 @@ pub struct UsbAttachment {
 }
 
 impl SurfaceRegistry {
-    pub fn surface_for_model(&self, new: NewSurface) -> Result<ManagedSurface, String> {
+    pub fn surface_for_model(&self, new: NewSurface) -> Result<ManagedSurface, IdMintError> {
         let mut surface = ManagedSurface {
             surface_id: self.create_surface_id()?,
             name: new.name,
@@ -377,7 +377,7 @@ impl SurfaceRegistry {
         &self,
         serial_number: &str,
         model: impl Into<DeviceModel>,
-    ) -> Result<UsbAttachment, String> {
+    ) -> Result<UsbAttachment, IdMintError> {
         let model = model.into();
         if let Some(stored) = self.managed_by_usb_serial(serial_number) {
             return Ok(self.attached(&stored, model));
@@ -418,7 +418,7 @@ impl SurfaceRegistry {
     pub async fn usb_scan_requested(&self) {
         self.usb_scan.notified().await;
     }
-    fn create_surface_id(&self) -> Result<SurfaceId, String> {
+    fn create_surface_id(&self) -> Result<SurfaceId, IdMintError> {
         let managed = self.managed.read().unwrap();
         self.surface_ids
             .mint(|id| managed.contains_key(id))
