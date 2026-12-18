@@ -6,7 +6,6 @@ import { ColorBinding } from "../api/inventory";
 import { ConfigField, fetchLookup } from "../api/plugins";
 import { useInventory } from "../context/InventoryContext";
 import { fromHex, isReference, parseHex, rgbHex, toHex } from "../utils/rendered";
-import { interpolateVariables } from "../utils/variables";
 import { InfoTip } from "./InfoTip";
 import { ReferenceInput } from "./ReferenceInput";
 import { optionRows, suggestionKeyDown, SuggestionList, SuggestionRow } from "./SuggestionList";
@@ -108,7 +107,7 @@ export const ColorField: Component<{
       : toHex(properties.value, properties.fallback);
   };
   /** What the key will actually be painted, resolved the same way the daemon resolves it. */
-  const painted = () => parseHex(interpolateVariables(text(), key => store.variables[key]));
+  const painted = () => store.resolveColor(text());
   const swatch = () => {
     const color = painted();
 

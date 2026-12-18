@@ -1,9 +1,12 @@
 import { Accessor, createSignal, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
 
+import { ColorBinding, RgbaColor } from "../api/inventory";
 import * as pluginApi from "../api/plugins";
 import * as presetApi from "../api/presets";
 import { forgetRendersUsing } from "../api/render";
+import { isReference, parseHex } from "../utils/rendered";
+import { interpolateVariables } from "../utils/variables";
 
 export type PluginStore = {
   plugins: Accessor<pluginApi.PluginCatalogue>;
@@ -22,6 +25,8 @@ export type PluginStore = {
   /** Live values keyed by `integration_id:name`, patched from the event stream. */
   variables: Record<string, string>;
   setVariable: (integrationId: string, name: string, rendered: string) => void;
+  /** Mirrors the daemon's `resolve_color`: a reference is filled in from the live values and parsed as hex. */
+  resolveColor: (color: ColorBinding) => RgbaColor | null;
   copyToClipboard: (load: () => Promise<string>) => Promise<boolean>;
   /** Arrival count per asset, so a key redraws only when its own picture lands. */
   assetArrivals: Record<string, number>;
@@ -121,6 +126,8 @@ export const createPluginStore = (
     variables,
     setVariable: (integrationId, name, rendered) =>
       setVariables(`${integrationId}:${name}`, rendered),
+    resolveColor: color =>
+      (isReference(color) ? parseHex(interpolateVariables(color, reference => variables[reference])) : color),
     assetArrivals,
     assetReady: (asset) => {
       forgetRendersUsing();

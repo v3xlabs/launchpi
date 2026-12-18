@@ -1,32 +1,20 @@
 import { Link, useNavigate } from "@tanstack/solid-router";
 import { FiCheck, FiGrid, FiPlus } from "solid-icons/fi";
-import { Component, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { createStore, produce, unwrap } from "solid-js/store";
+import { Component, createMemo, createSignal, For, Show } from "solid-js";
 
-import {
-  Control,
-  Device,
-  dialsForPanel,
-  displayName,
-  layoutLabel,
-  Panel,
-  PanelDial,
-  RgbaColor,
-} from "../api/inventory";
+import { Device, dialsForPanel, displayName, layoutLabel, Panel } from "../api/inventory";
+import { gridOf, Hardware, hardwareFor, hasKeyAt, measuredHardwareNewestFirst, plainHardware } from "../components/device/hardware";
 import { InfoTip } from "../components/InfoTip";
 import { CopyConfigItems, MenuItem, MenuSeparator, OverflowMenu } from "../components/Menu";
 import { PageHeader } from "../components/PageHeader";
-import { PanelInspector, PanelSelection } from "../components/PanelInspector";
-import { PanelStage, PanelThumbnail } from "../components/PanelPreview";
+import { PanelEditor } from "../components/PanelEditor";
+import { PanelThumbnail } from "../components/PanelPreview";
 import { StatusLabel } from "../components/StatusDot";
-import { ControlClipboard, useInventory } from "../context/InventoryContext";
+import { useInventory } from "../context/InventoryContext";
+import { CellSelection, createPanelDraft } from "../context/panelDraft";
 import { CreatePanelDialog } from "../dialogs/CreatePanelDialog";
 import { DeletePanelDialog } from "../dialogs/DeletePanelDialog";
 import { countOf } from "../utils/plural";
-import { newState } from "../utils/rendered";
-
-// Store proxies cannot be structured-cloned, so the draft copies the underlying object.
-const cloneState = <T,>(value: T): T => structuredClone(unwrap(value));
 
 const DeviceNames: Component<{ devices: Device[]; }> = properties => (
   <Show when={properties.devices[0]}>
@@ -50,222 +38,51 @@ const PanelSize: Component<{ panel: Panel; }> = properties => (
   </>
 );
 
-export const PanelsPage: Component<{ panelId?: string; }> = (properties) => {
+export const PanelsPage: Component = () => (
+  <div class="page">
+    <PanelsOverview />
+  </div>
+);
+
+export const PanelPage: Component<{
+  panelId: string;
+  cell: CellSelection | null;
+  onCellChange: (cell: CellSelection | null) => void;
+}> = (properties) => {
   const store = useInventory();
   const navigate = useNavigate();
-  const [draft, setDraft] = createStore<{ panel: Panel | null; dirty: boolean; }>({
-    panel: null,
-    dirty: false,
-  });
-  const [selection, setSelection] = createSignal<PanelSelection | null>(null);
-  const [pasteTarget, setPasteTarget] = createSignal<{ column: number; row: number; } | null>(null);
   const [isDeleting, setIsDeleting] = createSignal(false);
-  const serverPanel = createMemo(
-    () => store.inventory().panels.find(panel => panel.panel_id === properties.panelId) ?? null,
-  );
-  const pressedKeys = createMemo(() => store.pressedKeysForPanel(properties.panelId ?? ""));
-  const dialLevels = createMemo(() => store.dialLevelsForPanel(properties.panelId ?? ""));
-  const pressedDials = createMemo(() => store.pressedDialsForPanel(properties.panelId ?? ""));
   const assignedDevices = createMemo(() =>
     store.inventory().devices.filter(device => device.active_panel_id === properties.panelId),
   );
-  const dials = createMemo(() =>
-    (draft.panel === null ? [] : dialsForPanel(store.inventory().devices, draft.panel.layout)));
+  const draft = createPanelDraft({
+    panelId: () => properties.panelId,
+    cell: () => properties.cell,
+    onCellChange: cell => properties.onCellChange(cell),
+    hasCell: (column, row) => {
+      const body = hardware();
 
-  createEffect(() => {
-    const panelId = properties.panelId;
-    const server = serverPanel();
-
-    if (draft.panel?.panel_id !== panelId) {
-      setDraft({ panel: server ? cloneState(server) : null, dirty: false });
-      setSelection(null);
-      setPasteTarget(null);
-
-      return;
-    }
-
-    if (server && draft.panel === null) setDraft("panel", cloneState(server));
+      return body === null || hasKeyAt(body, column, row);
+    },
   });
-  const selectedControlId = () => {
-    const current = selection();
 
-    return current?.kind === "control" ? current.controlId : null;
-  };
-  const selectedDialIndex = () => {
-    const current = selection();
-
-    return current?.kind === "dial" ? current.index : null;
-  };
-  const selectedControl = createMemo(
-    () => draft.panel?.controls.find(control => control.control_id === selectedControlId()) ?? null,
-  );
-
-  const mutatePanel = (mutate: (panel: Panel) => void) => {
-    setDraft(
-      "panel",
-      produce((panel) => {
-        if (panel) mutate(panel);
-      }),
-    );
-    setDraft("dirty", true);
-  };
-
-  const mutateSelectedControl = (mutate: (control: Control) => void) =>
-    mutatePanel((panel) => {
-      const control = panel.controls.find(entry => entry.control_id === selectedControlId());
-
-      if (control) mutate(control);
-    });
-
-  const mutateDial = (index: number, mutate: (dial: PanelDial) => void) =>
-    mutatePanel((panel) => {
-      const dial = panel.dials.find(entry => entry.index === index);
-
-      if (dial) mutate(dial);
-    });
-
-  const setDialColor = (index: number, color: RgbaColor) =>
-    mutateDial(index, (dial) => {
-      dial.color = color;
-    });
-
-  const setDialLevel = (index: number, level: number) =>
-    mutateDial(index, (dial) => {
-      dial.level = level;
-    });
-
-  const placeControl = (column: number, row: number, template?: ControlClipboard) => {
-    const panel = draft.panel;
-
-    if (panel === null) return;
-
-    const controlId = `control-${Date.now()}`;
-    const control: Control = {
-      control_id: controlId,
-      name: template?.name ?? `Control ${panel.controls.length + 1}`,
-      position: { column, row },
-      default_state: cloneState(template?.default_state ?? newState(false)),
-      pressed_state: template?.pressed_state ? cloneState(template.pressed_state) : null,
-      action_bindings: cloneState(template?.action_bindings ?? []),
-    };
-
-    mutatePanel((entry) => {
-      entry.controls = entry.controls.filter(existing => existing.position.column !== column || existing.position.row !== row);
-      entry.controls.push(control);
-    });
-    setSelection({ kind: "control", controlId });
-    setPasteTarget(null);
-  };
-
-  const removeControl = () => {
-    const controlId = selectedControlId();
-
-    if (controlId === null) return;
-
-    mutatePanel((panel) => {
-      panel.controls = panel.controls.filter(control => control.control_id !== controlId);
-    });
-    setSelection(null);
-  };
-
-  const firstFreeCell = (): { column: number; row: number; } | null => {
-    const panel = draft.panel;
+  const hardware = createMemo((): Hardware | null => {
+    const panel = draft.panel();
 
     if (panel === null) return null;
 
-    for (let row = 0; row < panel.layout.rows; row += 1) {
-      for (let column = 0; column < panel.layout.columns; column += 1) {
-        const occupied = panel.controls.some(
-          control => control.position.column === column && control.position.row === row,
-        );
+    const { columns, rows } = panel.layout;
+    const isFitting = (body: Hardware) =>
+      gridOf(body).columns === columns && gridOf(body).rows === rows
+      && (panel.dials.length === 0 || (body.kind === "deck" && body.dials.length > 0));
 
-        if (!occupied) return { column, row };
-      }
-    }
-
-    return null;
-  };
-
-  const handleCellClick = (control: Control | undefined, column: number, row: number) => {
-    if (control !== undefined) {
-      setSelection({ kind: "control", controlId: control.control_id });
-      setPasteTarget({ column, row });
-
-      return;
-    }
-
-    placeControl(column, row, store.clipboard() ?? undefined);
-  };
-
-  const handleCellFocus = (_control: Control | undefined, column: number, row: number) => setPasteTarget({ column, row });
-
-  const savePanel = async () => {
-    const panel = draft.panel;
-
-    if (panel === null) return;
-
-    if (await store.savePanel(panel)) setDraft("dirty", false);
-  };
-
-  const copySelectedControl = () => {
-    const control = selectedControl();
-
-    if (control !== null) store.copyControl(control);
-  };
-
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") {
-      store.clearClipboard();
-      setSelection(null);
-      setPasteTarget(null);
-
-      return;
-    }
-
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    const isField = target !== null && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable);
-
-    if (isField) return;
-
-    if (event.key === "Delete" || event.key === "Backspace") {
-      if (selectedControl() !== null) {
-        removeControl();
-        event.preventDefault();
-      }
-
-      return;
-    }
-
-    if (!(event.metaKey || event.ctrlKey)) return;
-
-    const key = event.key.toLowerCase();
-
-    if (key === "c" && selectedControl() !== null) {
-      copySelectedControl();
-      event.preventDefault();
-    }
-
-    if (key === "v") {
-      const clip = store.clipboard();
-      const cell = pasteTarget() ?? firstFreeCell();
-
-      if (cell !== null && clip !== null) {
-        event.preventDefault();
-        const existing = draft.panel?.controls.find(control => control.position.column === cell.column && control.position.row === cell.row);
-
-        if (existing && !globalThis.confirm(`Replace ${existing.name}? Its settings will be overwritten.`)) return;
-
-        placeControl(cell.column, cell.row, clip);
-      }
-    }
-  };
-
-  onMount(() => globalThis.addEventListener("keydown", onKeyDown));
-  onCleanup(() => globalThis.removeEventListener("keydown", onKeyDown));
+    return [...assignedDevices().map(hardwareFor), ...measuredHardwareNewestFirst].find((body): body is Hardware => body !== null && isFitting(body))
+      ?? plainHardware(columns, rows, draft.dials());
+  });
 
   return (
     <div class="page">
-      <Show when={draft.panel} fallback={<PanelsOverview />}>
+      <Show when={draft.panel()} fallback={<PanelsOverview />}>
         {panel => (
           <>
             <PageHeader
@@ -273,7 +90,7 @@ export const PanelsPage: Component<{ panelId?: string; }> = (properties) => {
               title={(
                 <>
                   <span class="truncate">{panel().name}</span>
-                  <Show when={draft.dirty}>
+                  <Show when={draft.isDirty()}>
                     <span class="unsaved">
                       <span class="status-dot size-2 bg-amber-500" aria-hidden="true" />
                       Unsaved
@@ -294,11 +111,15 @@ export const PanelsPage: Component<{ panelId?: string; }> = (properties) => {
               )}
               actions={(
                 <>
+                  <InfoTip label="Keyboard shortcuts">
+                    Ctrl/Cmd+C copies the selected key, Ctrl/Cmd+V pastes on the focused key, Delete
+                    removes it, Esc clears the selection.
+                  </InfoTip>
                   <button
                     type="button"
                     class="primary-button"
-                    onClick={() => void savePanel()}
-                    disabled={store.isSaving() || !draft.dirty}
+                    onClick={() => void draft.save()}
+                    disabled={store.isSaving() || !draft.isDirty()}
                   >
                     <FiCheck class="size-4" />
                     {store.isSaving() ? "Saving..." : "Save"}
@@ -318,65 +139,9 @@ export const PanelsPage: Component<{ panelId?: string; }> = (properties) => {
               )}
             />
 
-            <div class="grid gap-4">
-              <div class="surface">
-                <PanelStage
-                  panel={panel()}
-                  dials={dials()}
-                  pressedKeys={pressedKeys()}
-                  dialLevels={dialLevels()}
-                  pressedDials={pressedDials()}
-                  activeControlId={selectedControlId()}
-                  activeDialIndex={selectedDialIndex()}
-                  pasteMode={store.clipboard() !== null}
-                  onCellClick={handleCellClick}
-                  onCellFocus={handleCellFocus}
-                  onDialClick={index => setSelection({ kind: "dial", index })}
-                />
-                <div class="flex items-center gap-2 border-t border-hairline px-4 py-2 text-muted">
-                  <Show
-                    when={store.clipboard()}
-                    fallback={(
-                      <>
-                        <span class="flex-1">Click an empty key to add one.</span>
-                        <InfoTip label="Keyboard shortcuts">
-                          Ctrl/Cmd+C copies the selected key, Ctrl/Cmd+V pastes on the focused key, Delete
-                          removes it, Esc clears the selection.
-                        </InfoTip>
-                      </>
-                    )}
-                  >
-                    {clip => (
-                      <>
-                        <span class="flex min-w-0 flex-1 items-center gap-2" role="status">
-                          <span class="truncate">{`Copied ${clip().name}`}</span>
-                          <span class="flex shrink-0 items-center gap-1">
-                            <kbd class="kbd">Ctrl+V</kbd>
-                            to paste
-                          </span>
-                        </span>
-                        <button type="button" class="link-button" onClick={() => store.clearClipboard()}>
-                          Clear
-                        </button>
-                      </>
-                    )}
-                  </Show>
-                </div>
-              </div>
-
-              <PanelInspector
-                panel={panel()}
-                dials={dials()}
-                selection={selection()}
-                control={selectedControl()}
-                onPanelMutate={mutatePanel}
-                onControlMutate={mutateSelectedControl}
-                onCopyControl={copySelectedControl}
-                onRemoveControl={removeControl}
-                onDialColorChange={setDialColor}
-                onDialLevelChange={setDialLevel}
-              />
-            </div>
+            <Show when={hardware()}>
+              {current => <PanelEditor draft={draft} hardware={current()} label={panel().name} />}
+            </Show>
           </>
         )}
       </Show>

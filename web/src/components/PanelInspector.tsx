@@ -1,6 +1,6 @@
 import * as Tabs from "@kobalte/core/tabs";
 import { FiCheck, FiCopy, FiPlus, FiTrash2 } from "solid-icons/fi";
-import { Component, createSignal, For, Match, Show, Switch } from "solid-js";
+import { Component, For, Match, Show, Switch } from "solid-js";
 
 import {
   Capabilities,
@@ -9,9 +9,9 @@ import {
   DialPlacement,
   Layer,
   Panel,
-  panelDial,
   RgbaColor,
 } from "../api/inventory";
+import { PanelSelection } from "../context/panelDraft";
 import { PresetPickerDialog } from "../dialogs/PresetPickerDialog";
 import { newState } from "../utils/rendered";
 import { BindingsEditor } from "./BindingsEditor";
@@ -19,8 +19,6 @@ import { DialEditor, DialsField } from "./DialEditor";
 import { FontFamilyField, TextField } from "./fields";
 import { InfoTip } from "./InfoTip";
 import { AddLayerMenu, LayersField } from "./LayerEditor";
-
-export type PanelSelection = { kind: "control"; controlId: string; } | { kind: "dial"; index: number; };
 
 /** What a device must support to show a panel, as toggles. Shared with the new panel dialog. */
 export const NeedsField: Component<{
@@ -58,6 +56,7 @@ const PanelSettings: Component<{
   panel: Panel;
   dials: DialPlacement[];
   onMutate: (mutate: (panel: Panel) => void) => void;
+  onAddDial: (index: number) => void;
 }> = properties => (
   <>
     <p class="border-b border-hairline px-4 py-3 font-semibold">Panel settings</p>
@@ -90,6 +89,7 @@ const PanelSettings: Component<{
         panel={properties.panel}
         dials={properties.dials}
         onMutate={properties.onMutate}
+        onAddDial={properties.onAddDial}
       />
     </div>
   </>
@@ -107,13 +107,16 @@ const LayerList: Component<{
   </>
 );
 
+export type LookTab = "look" | "pressed";
+
 const ControlEditor: Component<{
   control: Control;
+  lookTab: LookTab;
+  onLookTabChange: (tab: LookTab) => void;
   onMutate: (mutate: (control: Control) => void) => void;
   onCopy: () => void;
   onRemove: () => void;
 }> = (properties) => {
-  const [tab, setTab] = createSignal("look");
   const mutateLook = (mutate: (layers: Layer[]) => void) =>
     properties.onMutate(control => mutate(control.default_state.layers));
   const mutatePressed = (mutate: (layers: Layer[]) => void) =>
@@ -123,7 +126,7 @@ const ControlEditor: Component<{
 
   return (
     <>
-      <div class="flex items-center gap-3 border-b border-hairline px-4 py-3">
+      <div class="flex flex-wrap items-center gap-3 border-b border-hairline px-4 py-3">
         <span class="shrink-0 font-semibold">
           Key
           {" "}
@@ -180,16 +183,20 @@ const ControlEditor: Component<{
         </div>
       </div>
 
-      <div class="grid grid-cols-[minmax(0,1fr)_18rem]">
-        <Tabs.Root value={tab()} onChange={setTab} class="min-w-0 pb-2">
+      <div class="grid grid-cols-[minmax(0,1fr)] @3xl:grid-cols-[minmax(0,1fr)_18rem]">
+        <Tabs.Root
+          value={properties.lookTab}
+          onChange={tab => properties.onLookTabChange(tab === "pressed" ? "pressed" : "look")}
+          class="min-w-0 pb-2"
+        >
           <div class="flex items-center gap-4 px-4 pt-1">
             <Tabs.List class="flex gap-4">
               <Tabs.Trigger class="tab" value="look">Look</Tabs.Trigger>
               <Tabs.Trigger class="tab" value="pressed">Pressed look</Tabs.Trigger>
             </Tabs.List>
-            <Show when={tab() === "look" || properties.control.pressed_state !== null}>
+            <Show when={properties.lookTab === "look" || properties.control.pressed_state !== null}>
               <span class="ml-auto">
-                <AddLayerMenu onMutate={tab() === "look" ? mutateLook : mutatePressed} />
+                <AddLayerMenu onMutate={properties.lookTab === "look" ? mutateLook : mutatePressed} />
               </span>
             </Show>
           </div>
@@ -201,7 +208,6 @@ const ControlEditor: Component<{
               when={properties.control.pressed_state}
               fallback={(
                 <div class="grid justify-items-start gap-2 px-4 py-3">
-                  <p class="text-muted">Darkens the look and frames it while held.</p>
                   <button
                     type="button"
                     class="secondary-button"
@@ -235,7 +241,7 @@ const ControlEditor: Component<{
             </Show>
           </Tabs.Content>
         </Tabs.Root>
-        <div class="border-l border-hairline px-4 py-3">
+        <div class="border-t border-hairline px-4 py-3 @3xl:border-t-0 @3xl:border-l">
           <BindingsEditor control={properties.control} onMutate={properties.onMutate} />
         </div>
       </div>
@@ -247,55 +253,52 @@ type PanelInspectorProperties = {
   panel: Panel;
   dials: DialPlacement[];
   selection: PanelSelection | null;
-  control: Control | null;
   onPanelMutate: (mutate: (panel: Panel) => void) => void;
+  onAddDial: (index: number) => void;
   onControlMutate: (mutate: (control: Control) => void) => void;
   onCopyControl: () => void;
   onRemoveControl: () => void;
   onDialColorChange: (index: number, color: RgbaColor) => void;
   onDialLevelChange: (index: number, level: number) => void;
+  lookTab: LookTab;
+  onLookTabChange: (tab: LookTab) => void;
 };
 
-export const PanelInspector: Component<PanelInspectorProperties> = (properties) => {
-  const selectedDial = () => {
-    const selection = properties.selection;
-
-    return selection?.kind === "dial" ? panelDial(properties.panel, selection.index) : null;
-  };
-
-  return (
-    <div class="surface">
-      <Switch
-        fallback={(
-          <PanelSettings
-            panel={properties.panel}
-            dials={properties.dials}
-            onMutate={properties.onPanelMutate}
+export const PanelInspector: Component<PanelInspectorProperties> = properties => (
+  <div class="surface @container">
+    <Switch
+      fallback={(
+        <PanelSettings
+          panel={properties.panel}
+          dials={properties.dials}
+          onMutate={properties.onPanelMutate}
+          onAddDial={properties.onAddDial}
+        />
+      )}
+    >
+      <Match when={properties.selection?.kind === "dial" ? properties.selection : null}>
+        {selection => (
+          <DialEditor
+            dial={selection().dial}
+            placement={selection().placement}
+            layout={properties.panel.layout}
+            onColorChange={properties.onDialColorChange}
+            onLevelChange={properties.onDialLevelChange}
           />
         )}
-      >
-        <Match when={selectedDial()}>
-          {dial => (
-            <DialEditor
-              dial={dial()}
-              placement={properties.dials.find(placement => placement.index === dial().index)}
-              layout={properties.panel.layout}
-              onColorChange={properties.onDialColorChange}
-              onLevelChange={properties.onDialLevelChange}
-            />
-          )}
-        </Match>
-        <Match when={properties.control}>
-          {control => (
-            <ControlEditor
-              control={control()}
-              onMutate={properties.onControlMutate}
-              onCopy={properties.onCopyControl}
-              onRemove={properties.onRemoveControl}
-            />
-          )}
-        </Match>
-      </Switch>
-    </div>
-  );
-};
+      </Match>
+      <Match when={properties.selection?.kind === "key" ? properties.selection : null}>
+        {selection => (
+          <ControlEditor
+            control={selection().control}
+            lookTab={properties.lookTab}
+            onLookTabChange={properties.onLookTabChange}
+            onMutate={properties.onControlMutate}
+            onCopy={properties.onCopyControl}
+            onRemove={properties.onRemoveControl}
+          />
+        )}
+      </Match>
+    </Switch>
+  </div>
+);

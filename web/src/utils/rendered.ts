@@ -10,23 +10,19 @@ export const rgbHex = (color: RgbaColor): string =>
 export const toHex = (color: ColorBinding | null, fallback: string): string =>
   (color === null || isReference(color) ? fallback : rgbHex(color));
 
-/** Mirrors the daemon: `#rgb`, `#rrggbb` and `#rrggbbaa`, hash optional. */
+/** Mirrors the daemon: `#rgb`, `#rrggbb` and `#rrggbbaa`, hash optional, every digit hex. */
 export const parseHex = (value: string): RgbaColor | null => {
   const digits = value.trim().replace(/^#/, "");
+
+  if (!/^(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i.test(digits)) return null;
 
   if (digits.length === 3) {
     const nibble = (at: number) => Number.parseInt(digits.slice(at, at + 1), 16) * 17;
 
-    if ([0, 1, 2].some(at => Number.isNaN(nibble(at)))) return null;
-
     return { red: nibble(0), green: nibble(1), blue: nibble(2), alpha: 255 };
   }
 
-  if (digits.length !== 6 && digits.length !== 8) return null;
-
   const byte = (at: number) => Number.parseInt(digits.slice(at, at + 2), 16);
-
-  if ([0, 2, 4].some(at => Number.isNaN(byte(at)))) return null;
 
   return {
     red: byte(0),
@@ -58,6 +54,8 @@ export const newState = (isPressed: boolean): RenderedState => ({
   ],
   is_pressed: isPressed,
 });
+
+export const newDialColor: RgbaColor = { red: 30, green: 41, blue: 59, alpha: 255 };
 
 /** A blank layer of each kind, for the inspector's add-layer menu. */
 export const newLayer = (kind: LayerKind): Layer => {

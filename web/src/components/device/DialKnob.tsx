@@ -1,6 +1,6 @@
-import { Component, For, JSX, onCleanup } from "solid-js";
+import { Component, JSX, onCleanup } from "solid-js";
 
-import { litRingSegments, ringSegments } from "../DialIndicator";
+import { DialFace } from "./DialFace";
 
 type DialKnobProperties = {
   label: string;
@@ -20,9 +20,7 @@ const wheelLinePx = 33;
 /** A knob held this long without moving counts as pushed; moving first makes the gesture a turn. */
 const pushDelayMs = 150;
 const dragSlopPx = 4;
-const segmentIndexes = Array.from({ length: ringSegments }, (_, index) => index);
 
-/** A Studio dial: the LED ring lit to the level, and the knob inside it that turns and pushes. */
 export const DialKnob: Component<DialKnobProperties> = (properties) => {
   let wheelRemainder = 0;
   let pushTimer: number | undefined;
@@ -168,7 +166,7 @@ export const DialKnob: Component<DialKnobProperties> = (properties) => {
 
   return (
     <div
-      class="device-dial"
+      class="device-dial touch-none"
       role="slider"
       tabIndex={properties.isDisabled ? -1 : 0}
       aria-label={properties.label}
@@ -178,29 +176,14 @@ export const DialKnob: Component<DialKnobProperties> = (properties) => {
       aria-valuetext={`${properties.level}%`}
       aria-disabled={properties.isDisabled}
       data-pressed={properties.isPressed ? "" : undefined}
-      style={{ ...properties.style, "--dial-color": properties.colorHex }}
+      style={properties.style}
       onPointerDown={onPointerDown}
       onWheel={onWheel}
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
       onBlur={releasePush}
     >
-      <svg class="device-ring" viewBox="-50 -50 100 100" aria-hidden="true">
-        <For each={segmentIndexes}>
-          {segment => (
-            <rect
-              x="-5"
-              y="-50"
-              width="10"
-              height="8"
-              rx="1.5"
-              transform={`rotate(${180 + (segment + 0.5) * (360 / ringSegments)})`}
-              data-lit={segment < litRingSegments(properties.level) ? "" : undefined}
-            />
-          )}
-        </For>
-      </svg>
-      <span class="device-knob" style={properties.knobStyle} />
+      <DialFace colorHex={properties.colorHex} level={properties.level} knobStyle={properties.knobStyle} />
     </div>
   );
 };

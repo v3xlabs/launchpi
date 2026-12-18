@@ -141,9 +141,9 @@
   .parameter-swatch[data-unresolved="true"] { @apply opacity-30; }
 
   /* A key's face as an ordered stack, one row per layer. */
-  .layer-row { @apply flex items-start gap-3 px-4 py-3; }
-  .layer-kind { @apply w-14 shrink-0 pt-1.5 text-xs font-medium tracking-wide text-slate-500 uppercase dark:text-slate-400; }
-  .layer-fields { @apply grid min-w-0 flex-1 grid-cols-2 gap-2; }
+  .layer-row { @apply flex flex-wrap items-start gap-3 px-4 py-3 @md:flex-nowrap; }
+  .layer-kind { @apply flex-1 shrink-0 pt-1.5 text-xs font-medium tracking-wide text-slate-500 uppercase @md:w-14 @md:flex-none dark:text-slate-400; }
+  .layer-fields { @apply order-last grid min-w-0 basis-full grid-cols-2 gap-2 @md:order-none @md:basis-0 @md:flex-1; }
   .icon-picker { @apply col-span-2 grid gap-2 rounded-control bg-raised p-2; }
   .icon-grid { @apply grid max-h-48 grid-cols-[repeat(auto-fill,minmax(2rem,1fr))] gap-1 overflow-x-hidden overflow-y-auto; }
   .icon-tile { @apply grid h-8 place-items-center rounded-control text-slate-600 transition-colors hover:bg-raised-hover hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100; }
@@ -198,7 +198,7 @@
   .device-ear { @apply absolute; background: linear-gradient(to bottom, #2c2d31, #212226); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), inset 0 0 0 1px rgb(0 0 0 / 0.4); }
   .device-slot { @apply absolute rounded-full bg-canvas; box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.5); }
   .device-inset { @apply absolute bg-[#18191c]; box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.6), 0 1px 0 rgb(255 255 255 / 0.05); }
-  .device-key { @apply absolute touch-none border-0 bg-[#08080a] p-0 disabled:cursor-default; box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.8), 0 1px 0 rgb(255 255 255 / 0.05); -webkit-tap-highlight-color: transparent; }
+  .device-key { @apply absolute border-0 bg-[#08080a] p-0 disabled:cursor-default; box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.8), 0 1px 0 rgb(255 255 255 / 0.05); -webkit-tap-highlight-color: transparent; }
   .device-key:focus-visible { @apply outline-2 outline-offset-1 outline-slate-50; }
   .device-cap { @apply absolute block overflow-hidden bg-black; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.6), 0 1px 1px rgb(0 0 0 / 0.55), 0 2px 3px rgb(0 0 0 / 0.35), 0 3px 6px rgb(0 0 0 / 0.2); transition: transform 180ms cubic-bezier(0.215, 0.61, 0.355, 1), box-shadow 180ms cubic-bezier(0.215, 0.61, 0.355, 1); }
   /* The clear cap catches the light along its top edge. */
@@ -207,9 +207,9 @@
   .device-cap img { @apply object-contain!; }
   .device-cap[data-dimmed] img { @apply brightness-[0.35]; }
   .device-key[data-pressed] .device-cap { transform: translateY(calc(0.5 * var(--mm))) scale(0.98); box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.6), 0 0.5px 1px rgb(0 0 0 / 0.4); transition-duration: 120ms; }
-  .device-dial { @apply absolute touch-none rounded-full outline-none; }
+  .device-dial { @apply absolute rounded-full border-0 bg-transparent p-0 outline-none; }
   .device-dial:focus-visible { @apply outline-2 outline-offset-2 outline-slate-50; }
-  .device-dial[aria-disabled="true"] { @apply cursor-default; }
+  .device-dial:is([aria-disabled="true"], :disabled) { @apply cursor-default; }
   .device-ring { @apply absolute inset-0 size-full overflow-visible; }
   .device-ring rect { fill: #313237; }
   .device-ring rect[data-lit] { fill: var(--dial-color); }
@@ -218,22 +218,30 @@
   /* The cap covers its key and the centre pads are clipped to their cut corner, so an outline
      around the key would not show. The focus ring is drawn inside the cap, dark and light so it
      shows on any LED colour. */
-  .device-key[data-look]:focus-visible { @apply outline-none; }
-  .device-key[data-look]:focus-visible .device-cap::after { box-shadow: inset 0 0 0 calc(0.45 * var(--mm)) #0f172a, inset 0 0 0 calc(0.9 * var(--mm)) #f8fafc; }
+  .device-key:has(> .device-cap[data-look]):focus-visible { @apply outline-none; }
+  .device-key:focus-visible > .device-cap[data-look]::after { box-shadow: inset 0 0 0 calc(0.45 * var(--mm)) #0f172a, inset 0 0 0 calc(0.9 * var(--mm)) #f8fafc; }
   /* Launchpad keys: the cap is the LED, lit in the key's one colour, `--led`. */
-  .device-key[data-look] .device-cap { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-  .device-key[data-look="pad"] .device-cap { background: var(--led, #cfd2d6); }
-  .device-key[data-look="face"] .device-cap { background: var(--led, #d6d8dc); color: #3a3c40; }
-  .device-key[data-look="ring"] .device-cap { background: #0d0e10; color: #f4f5f6; box-shadow: inset 0 0 0 calc(1.3 * var(--mm)) var(--led, #9aa1aa), 0 1px 1px rgb(0 0 0 / 0.55); }
-  .device-key[data-look="rim"] .device-cap { background: #17181c; color: #e4e6ea; box-shadow: inset 0 0 0 calc(0.55 * var(--mm)) var(--led, #5a5d64); }
-  .device-key[data-look="rim"][data-lit] .device-cap { color: #fff; box-shadow: inset 0 0 0 calc(0.55 * var(--mm)) var(--led), inset 0 0 calc(3 * var(--mm)) color-mix(in srgb, var(--led) 40%, transparent); }
-  .device-key[data-look="none"] .device-cap { background: #0c0d0f; }
-  .device-key:is([data-look="pad"], [data-look="face"])[data-lit] .device-cap::before { @apply pointer-events-none absolute inset-0; content: ""; background: radial-gradient(circle at 50% 50%, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.12) 38%, rgb(255 255 255 / 0) 62%); }
-  .device-key[data-look] .device-cap[data-dimmed] { filter: brightness(0.35); }
+  .device-key > .device-cap[data-look] { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .device-key > .device-cap[data-look="pad"] { background: var(--led, #cfd2d6); }
+  .device-key > .device-cap[data-look="face"] { background: var(--led, #d6d8dc); color: #3a3c40; }
+  .device-key > .device-cap[data-look="ring"] { background: #0d0e10; color: #f4f5f6; box-shadow: inset 0 0 0 calc(1.3 * var(--mm)) var(--led, #9aa1aa), 0 1px 1px rgb(0 0 0 / 0.55); }
+  .device-key > .device-cap[data-look="rim"] { background: #17181c; color: #e4e6ea; box-shadow: inset 0 0 0 calc(0.55 * var(--mm)) var(--led, #5a5d64); }
+  .device-key > .device-cap[data-look="rim"][data-lit] { color: #fff; box-shadow: inset 0 0 0 calc(0.55 * var(--mm)) var(--led), inset 0 0 calc(3 * var(--mm)) color-mix(in srgb, var(--led) 40%, transparent); }
+  .device-key > .device-cap[data-look="none"] { background: #0c0d0f; }
+  .device-key > .device-cap:is([data-look="pad"], [data-look="face"])[data-lit]::before { @apply pointer-events-none absolute inset-0; content: ""; background: radial-gradient(circle at 50% 50%, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.12) 38%, rgb(255 255 255 / 0) 62%); }
+  .device-key > .device-cap[data-look][data-dimmed] { filter: brightness(0.35); }
   .device-legend { @apply pointer-events-none absolute inset-x-0 text-center whitespace-pre-line; line-height: 1.05; transform: translateY(-50%); }
   .device-legend-sub { opacity: 0.82; }
   .device-legend-bar { @apply pointer-events-none absolute top-1/2 left-[27%] w-[46%]; height: calc(1 * var(--mm)); border-radius: calc(0.3 * var(--mm)); background: currentColor; transform: translateY(-50%); }
   .device-print { @apply pointer-events-none absolute inset-0 size-full overflow-visible; }
+  .device-key[data-selected]::after, .device-dial[data-selected]::after { @apply pointer-events-none absolute rounded-[inherit]; content: ""; inset: calc(-1.3 * var(--mm)); box-shadow: 0 0 0 2px #f8fafc; }
+  .device-dial[data-selected]::after { @apply rounded-full; }
+  .device-key[data-selected]:has(> .device-cap[data-look])::after { content: none; }
+  .device-key[data-selected] > .device-cap[data-look]::after { box-shadow: inset 0 0 0 calc(0.7 * var(--mm)) #0f172a, inset 0 0 0 calc(1.4 * var(--mm)) #f8fafc; }
+  .device-add { @apply absolute inset-0 grid place-items-center text-white/30 transition-colors; }
+  .device-key:hover .device-add { @apply text-white/60; }
+  .device-cap:is([data-look="pad"], [data-look="face"]) .device-add { @apply text-black/30; }
+  .device-key:hover .device-cap:is([data-look="pad"], [data-look="face"]) .device-add { @apply text-black/60; }
   .device-hint { @apply flex flex-wrap items-center justify-between gap-2 border-t border-hairline px-4 py-2 text-sm text-slate-500 dark:text-slate-400; }
   @media (prefers-reduced-motion: reduce) {
     .device-cap, .device-knob { transition-duration: 0ms; }
@@ -254,22 +262,15 @@
   .dial-cell { @apply grid place-items-center; }
   .key { @apply relative aspect-square overflow-hidden rounded-md bg-black; }
   .key-grid-compact .key { @apply rounded-[3px]; }
-  .key-button { @apply transition-shadow focus-visible:z-10; }
-  .key-empty { @apply grid place-items-center bg-raised text-slate-400 transition-colors hover:bg-raised-hover dark:text-slate-600; }
-  .key-paste { @apply text-slate-900 dark:text-slate-100; }
-  .key-selected, .key-pressed { @apply z-10; }
-  .key-selected { @apply ring-2 ring-slate-900 ring-offset-2 ring-offset-surface dark:ring-slate-100; }
+  .key-pressed { @apply z-10; }
   /* Drawn as an overlay: the rendered key image covers inset shadows. */
   .key-pressed::after { @apply pointer-events-none absolute inset-0 rounded-md border-2 border-emerald-500; content: ''; }
-  .key-dimmed { @apply brightness-[0.35]; }
 
   /* Dials, sized by their container, never by themselves */
   .dial-ring { @apply grid w-full place-items-center rounded-full; aspect-ratio: 1; }
   /* Same live-press signal as a held key. */
   .dial-ring[data-pressed="true"] { box-shadow: 0 0 0 0.125rem var(--color-emerald-500); }
   .dial-hub { @apply rounded-full; width: 62%; aspect-ratio: 1; background: var(--dial-color); box-shadow: 0 0 0 0.09em var(--color-surface); }
-  .dial-button { @apply w-full rounded-full p-0.5 transition-shadow; }
-  .dial-button[data-selected="true"] { @apply ring-2 ring-slate-900 ring-offset-2 ring-offset-surface dark:ring-slate-100; }
 
   /* Key bindings */
   .kbd { @apply shrink-0 rounded-[4px] bg-raised px-1.5 py-0.5 font-mono text-xs text-slate-600 dark:text-slate-300; }

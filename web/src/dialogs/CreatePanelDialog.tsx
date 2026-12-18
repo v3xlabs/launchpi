@@ -14,11 +14,12 @@ import {
   layoutLabel,
   PanelDial,
 } from "../api/inventory";
-import { dialSide, newDialColor } from "../components/DialEditor";
+import { dialSide } from "../components/DialEditor";
 import { DialIndicator } from "../components/DialIndicator";
 import { NeedsField } from "../components/PanelInspector";
 import { useInventory } from "../context/InventoryContext";
 import { countOf } from "../utils/plural";
+import { newDialColor } from "../utils/rendered";
 
 type DeviceLayout = { device: Device; layout: GridLayout; };
 

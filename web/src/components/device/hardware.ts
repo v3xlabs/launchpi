@@ -1,4 +1,4 @@
-import { Device, deviceGridLayout } from "../../api/inventory";
+import { Device, deviceGridLayout, DialPlacement } from "../../api/inventory";
 import {
   launchpadMini,
   launchpadMk1,
@@ -282,13 +282,39 @@ const hardwareByModel: Partial<Record<string, Hardware>> = {
   "Launchpad Pro Mk3": launchpadProMk3,
 };
 
-// Models without measurements get XL keys on a plain body sized to their grid.
-const plainMarginMm = 15.25;
+export const measuredHardwareNewestFirst: Hardware[] = [
+  streamDeckStudio,
+  streamDeckXl,
+  launchpadMiniMk3,
+  launchpadX,
+  launchpadProMk3,
+  launchpadMk2,
+  launchpadPro,
+  launchpadS,
+  launchpadMini,
+  launchpadMk1,
+];
 
-const plainHardware = (columns: number, rows: number): DeckHardware => {
-  const keys = { ...streamDeckXl.keys, columns, rows, firstCentreXMm: plainMarginMm + 8, firstCentreYMm: plainMarginMm + 8 };
-  const widthMm = 2 * plainMarginMm + (columns - 1) * keys.pitchXMm + keys.capWidthMm;
-  const heightMm = 2 * plainMarginMm + (rows - 1) * keys.pitchYMm + keys.capHeightMm;
+const plainMarginMm = 15.25;
+/** An estimate of one cap width: no Stream Deck Plus has been measured. */
+const plainRingMm = 16;
+
+export const plainHardware = (columns: number, rows: number, dials: DialPlacement[]): DeckHardware => {
+  const centres = dials.map(dial => ({ index: dial.index, column: dial.column, row: dial.row + (dial.row_span - 1) / 2 }));
+  const minColumn = Math.min(0, ...centres.map(centre => centre.column));
+  const maxColumn = Math.max(columns - 1, ...centres.map(centre => centre.column));
+  const minRow = Math.min(0, ...centres.map(centre => centre.row));
+  const maxRow = Math.max(rows - 1, ...centres.map(centre => centre.row));
+  const halfCapMm = streamDeckXl.keys.capWidthMm / 2;
+  const keys = {
+    ...streamDeckXl.keys,
+    columns,
+    rows,
+    firstCentreXMm: plainMarginMm + halfCapMm - minColumn * streamDeckXl.keys.pitchXMm,
+    firstCentreYMm: plainMarginMm + halfCapMm - minRow * streamDeckXl.keys.pitchYMm,
+  };
+  const widthMm = 2 * (plainMarginMm + halfCapMm) + (maxColumn - minColumn) * keys.pitchXMm;
+  const heightMm = 2 * (plainMarginMm + halfCapMm) + (maxRow - minRow) * keys.pitchYMm;
 
   return {
     ...streamDeckXl,
@@ -296,8 +322,19 @@ const plainHardware = (columns: number, rows: number): DeckHardware => {
     heightMm,
     plate: { xMm: 0, yMm: 0, widthMm, heightMm },
     keys,
+    dials: centres.map(centre => ({
+      index: centre.index,
+      xMm: keys.firstCentreXMm + centre.column * keys.pitchXMm,
+      yMm: keys.firstCentreYMm + centre.row * keys.pitchYMm,
+    })),
+    ringOuterMm: plainRingMm,
+    ringInnerMm: plainRingMm * 0.84,
+    knobMm: plainRingMm * 0.64,
   };
 };
+
+export const gridOf = (hardware: Hardware): { columns: number; rows: number; } =>
+  (hardware.kind === "deck" ? hardware.keys : hardware);
 
 /** The drawing for a device, or null for a device without keys of its own, such as a dock. */
 export const hardwareFor = (device: Device): Hardware | null => {
@@ -306,12 +343,16 @@ export const hardwareFor = (device: Device): Hardware | null => {
   if (layout === null) return null;
 
   const known = hardwareByModel[device.model];
-  const knownGrid = known?.kind === "deck" ? known.keys : known;
 
-  if (known !== undefined && knownGrid?.columns === layout.columns && knownGrid.rows === layout.rows) return known;
+  if (known !== undefined && gridOf(known).columns === layout.columns && gridOf(known).rows === layout.rows) return known;
 
-  return plainHardware(layout.columns, layout.rows);
+  return plainHardware(layout.columns, layout.rows, device.dials);
 };
+
+export const hasKeyAt = (hardware: Hardware, column: number, row: number): boolean =>
+  (hardware.kind === "deck"
+    ? column < hardware.keys.columns && row < hardware.keys.rows
+    : hardware.keys.some(key => key.column === column && key.row === row));
 
 export const keyCentreMm = (keys: KeyGrid, column: number, row: number): { xMm: number; yMm: number; } => ({
   xMm:
