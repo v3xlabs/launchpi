@@ -6,6 +6,7 @@ import { connectionKindLabels, Device, displayName } from "../api/inventory";
 import { useInventory } from "../context/InventoryContext";
 import { deviceTree } from "../utils/deviceTree";
 import { ChangesPopover } from "./ChangesPopover";
+import { ProblemsPopover } from "./ProblemsPopover";
 import { StatusDot } from "./StatusDot";
 
 const themeKey = "launchpi-theme";
@@ -151,6 +152,9 @@ export const Sidebar: Component<{ elementId: string; }> = (properties) => {
         <NavItem to="/values" label="Values" icon={<FiSliders class="size-4 shrink-0" />} />
       </nav>
       <div class="sidebar-foot">
+        <Show when={store.inventory().config.problems.length > 0}>
+          <ProblemsPopover problems={store.inventory().config.problems} />
+        </Show>
         <Show when={store.inventory().config.mode === "declarative" && store.inventory().config.changes > 0}>
           <ChangesPopover />
         </Show>

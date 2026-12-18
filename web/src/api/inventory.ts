@@ -192,7 +192,7 @@ export const emptyCapabilities: Capabilities = {
 };
 export const defaultContentLayout: ContentLayout = { text_anchor: "center" };
 export const emptyInventory: Inventory = {
-  config: { mode: "writable", discovery: true, changes: 0 },
+  config: { mode: "writable", discovery: true, changes: 0, problems: [] },
   discovered: [],
   devices: [],
   panels: [],

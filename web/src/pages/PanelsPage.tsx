@@ -3,6 +3,7 @@ import { FiCheck, FiGrid, FiPlus } from "solid-icons/fi";
 import { Component, createMemo, createSignal, For, Show } from "solid-js";
 
 import { Device, dialsForPanel, displayName, layoutLabel, Panel } from "../api/inventory";
+import { ConfigProblemNotice } from "../components/ConfigProblemList";
 import { gridOf, Hardware, hardwareFor, hasKeyAt, measuredHardwareNewestFirst, plainHardware } from "../components/device/hardware";
 import { InfoTip } from "../components/InfoTip";
 import { CopyConfigItems, MenuItem, MenuSeparator, OverflowMenu } from "../components/Menu";
@@ -138,6 +139,8 @@ export const PanelPage: Component<{
                 </>
               )}
             />
+
+            <ConfigProblemNotice panelId={panel().panel_id} />
 
             <Show when={hardware()}>
               {current => <PanelEditor draft={draft} hardware={current()} label={panel().name} />}

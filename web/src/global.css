@@ -89,6 +89,7 @@
   .row-meta { @apply truncate text-slate-500 dark:text-slate-400; }
   .section-head { @apply mb-2 flex items-center gap-2; }
   .alert { @apply flex items-center gap-2 rounded-panel bg-red-50 px-4 py-3 text-red-700 dark:bg-red-950/40 dark:text-red-400; }
+  .notice { @apply flex items-start gap-2 rounded-panel bg-amber-50 px-4 py-3 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200; }
   .error-text { @apply text-red-600 dark:text-red-400; }
 
   /* Buttons */
@@ -291,7 +292,7 @@
   .log-row[data-level="warning"] .log-message { @apply text-red-700 dark:text-red-400; }
 
   /* Floating layers */
-  .popover { @apply z-50 rounded-panel border border-hairline bg-surface p-1 shadow-xl outline-none; }
+  .popover { @apply z-50 max-w-[calc(100vw-1rem)] rounded-panel border border-hairline bg-surface p-1 shadow-xl outline-none; }
   .menu-item { @apply flex w-full items-center gap-2 rounded-control px-3 py-1.5 text-left text-sm text-slate-700 outline-none data-[highlighted]:bg-raised data-[disabled]:opacity-50 dark:text-slate-200; }
   .menu-item[data-danger] { @apply text-red-700 dark:text-red-400; }
   .menu-separator { @apply my-1 border-t border-hairline; }

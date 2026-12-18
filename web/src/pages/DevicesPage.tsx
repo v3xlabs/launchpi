@@ -12,6 +12,7 @@ import {
   LogEntry,
   Panel,
 } from "../api/inventory";
+import { ConfigProblemNotice } from "../components/ConfigProblemList";
 import { DeviceStage } from "../components/device/DeviceStage";
 import { hardwareFor } from "../components/device/hardware";
 import { DeviceDisplayControls } from "../components/DeviceDisplayControls";
@@ -94,6 +95,10 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
       />
 
       <div class="grid gap-4">
+        <ConfigProblemNotice
+          surfaceId={properties.device.surface_id}
+          omit={["missing_panel", "panel_does_not_fit"]}
+        />
         <Show when={properties.device.last_error}>
           {message => (
             <div role="alert" class="alert">

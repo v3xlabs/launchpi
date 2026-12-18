@@ -1,10 +1,11 @@
 import * as Popover from "@kobalte/core/popover";
-import { FiChevronDown, FiCopy } from "solid-icons/fi";
+import { FiCopy } from "solid-icons/fi";
 import { Component, createResource, createSignal, For, Show } from "solid-js";
 
 import { ConfigChange, fetchConfigChanges } from "../api/config";
 import { useInventory } from "../context/InventoryContext";
 import { InfoTip } from "./InfoTip";
+import { SidebarChip } from "./SidebarChip";
 
 const kindWord: Record<ConfigChange["kind"], string> = {
   device: "Device",
@@ -33,12 +34,7 @@ export const ChangesPopover: Component = () => {
       placement="top-start"
       gutter={6}
     >
-      <Popover.Trigger class="inline-flex min-w-0 items-center gap-1.5 rounded-control bg-amber-50 px-2.5 py-1 text-sm font-medium text-amber-700 transition-colors hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-400 dark:hover:bg-amber-950/70">
-        <span class="status-dot size-2 bg-amber-500" aria-hidden="true" />
-        <span class="tabular-nums">{count()}</span>
-        <span class="sidebar-label truncate">{count() === 1 ? "temporary change" : "temporary changes"}</span>
-        <FiChevronDown class="size-3.5 shrink-0 sidebar-label" />
-      </Popover.Trigger>
+      <SidebarChip count={count()} singular="temporary change" plural="temporary changes" />
       <Popover.Portal>
         <Popover.Content class="popover w-96">
           <div class="flex items-center gap-1.5 px-3 pt-2 pb-1">

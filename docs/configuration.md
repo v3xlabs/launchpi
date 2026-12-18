@@ -308,6 +308,7 @@ job and can also carry a colour, which a boolean never could.
 A wrong entry never stops the daemon.
 A file it cannot read at all does: a TOML syntax error or an unsupported `version`. The daemon logs the file and the reason and exits.
 The daemon leaves out what it cannot use, logs each problem at warn level, and lists it under `config.problems` in `GET /api/devices`.
+The web UI shows the list in the sidebar, and on the page of the device or panel it is about.
 Each problem has a `kind`, the `source` file and entry, a `message` and an `outcome`, which says what the daemon did instead.
 The list is worked out from the files and the devices and panels as they are now, so a problem ends the moment it is no longer true.
 Under a read-only declarative configuration the files are generated, so `source` points at `services.launchpi.settings` instead of the file.
