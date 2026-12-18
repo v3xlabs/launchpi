@@ -1,48 +1,61 @@
-use std::collections::HashMap;
-
-use launchy::MidiError;
+use crate::{
+    drivers::{launchpad::model::LaunchpadModel, streamdeck::model::StreamDeckModel},
+    surfaces::layout::{SurfaceCapabilities, SurfaceLayout},
+};
 
 pub mod launchpad;
 pub mod streamdeck;
 
-#[async_trait::async_trait]
-pub trait Controller: Send {
-    fn from_connection(device: &DeviceInfo) -> Result<Box<Self>, ()>
-    where
-        Self: Sized;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeviceModel {
+    StreamDeck(&'static StreamDeckModel),
+    Launchpad(LaunchpadModel),
+}
 
-    fn detect_all() -> Result<Vec<DeviceInfo>, ()>
-    where
-        Self: Sized;
-
-    fn guess() -> Result<Box<Self>, MidiError>
-    where
-        Self: Sized;
-
-    // -device specific starts here-
-
-    fn initialize(&self) -> Result<(), MidiError> {
-        Ok(())
+impl DeviceModel {
+    pub fn by_name(name: &str) -> Option<Self> {
+        streamdeck::model::model_by_name(name)
+            .map(Self::StreamDeck)
+            .or_else(|| LaunchpadModel::by_name(name).map(Self::Launchpad))
     }
 
-    fn clear(&self) -> Result<(), MidiError>;
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::StreamDeck(model) => model.name,
+            Self::Launchpad(model) => model.name(),
+        }
+    }
 
-    fn set_button_color(&self, x: u8, y: u8, color: u8) -> Result<(), MidiError>;
+    pub fn usb_name(self, serial_number: &str) -> String {
+        match self {
+            Self::StreamDeck(model) => format!("{} {serial_number}", model.name),
+            Self::Launchpad(model) => model.serial_number().to_string(),
+        }
+    }
 
-    fn name(&self) -> &str;
+    pub fn layout(self) -> SurfaceLayout {
+        match self {
+            Self::StreamDeck(model) => model.layout,
+            Self::Launchpad(model) => model.layout(),
+        }
+    }
+
+    pub fn capabilities(self) -> SurfaceCapabilities {
+        match self {
+            Self::StreamDeck(model) => model.capabilities(),
+            Self::Launchpad(model) => model.capabilities(),
+        }
+    }
 }
 
-#[allow(dead_code)]
-pub struct DeviceInfo {
-    name: String,
-    port: u16,
-
-    extra_data: HashMap<String, String>,
+impl From<&'static StreamDeckModel> for DeviceModel {
+    fn from(model: &'static StreamDeckModel) -> Self {
+        Self::StreamDeck(model)
+    }
 }
 
-#[allow(dead_code)]
-pub fn list_devices() -> Result<Vec<DeviceInfo>, ()> {
-    let list = vec![];
-
-    Ok(list)
+impl From<LaunchpadModel> for DeviceModel {
+    fn from(model: LaunchpadModel) -> Self {
+        Self::Launchpad(model)
+    }
 }

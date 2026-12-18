@@ -16,5 +16,6 @@ pub mod managed;
 pub mod panels;
 pub mod presentation;
 pub mod presets;
+pub mod queue;
 pub mod registry;
 pub mod render;

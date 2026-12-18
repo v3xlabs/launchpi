@@ -13,9 +13,9 @@ use tracing::{debug, info, info_span, warn, Instrument};
 use crate::{
     state::AppState,
     surfaces::{
-        command::SurfaceCommand,
         logs::SurfaceLogLevel,
         managed::{Connection, ManagedSurface, SurfaceStatus},
+        queue::Commands,
     },
 };
 
@@ -142,7 +142,7 @@ async fn handle_connection(
     surface: &ManagedSurface,
     mut stream: TcpStream,
     is_active: &AtomicBool,
-    commands: &mut tokio::sync::mpsc::Receiver<SurfaceCommand>,
+    commands: &mut Commands,
     brightness: &mut watch::Receiver<u8>,
 ) -> Result<(), String> {
     let mut stats = ConnectionStats::new();

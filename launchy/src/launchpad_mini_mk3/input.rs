@@ -1,5 +1,3 @@
-use core::panic;
-
 pub use crate::protocols::query::*;
 
 use super::{Button, Layout, SleepMode};
@@ -21,6 +19,8 @@ pub enum Message {
     SleepMode(SleepMode),
     /// The response to a [brigtness request](super::Output::request_brightness).
     Brightness(u8),
+    /// Bytes this decoder does not know
+    Unknown(Vec<u8>),
 }
 
 /// A version structure
@@ -34,13 +34,17 @@ pub struct Version {
 /// The Launchpad Mini MK3 input connection creator.
 pub struct Input;
 
-fn decode_grid_button(btn: u8) -> Button {
-    let x = (btn % 10) - 1;
-    let y = 8 - (btn / 10);
-    Button::GridButton { x, y }
+fn decode_grid_button(btn: u8) -> Option<Button> {
+    match (btn / 10, btn % 10) {
+        (row @ 1..=8, column @ 1..=9) => Some(Button::GridButton {
+            x: column - 1,
+            y: 8 - row,
+        }),
+        _ => None,
+    }
 }
 
-fn decode_control_button(btn: u8) -> Button {
+fn decode_control_button(btn: u8) -> Option<Button> {
     // The top control buttons are encoded as 91, 92, 95, 96, 97, 98, while the
     // right-side control buttons are encoded as 89, 79, 69, 59, 49, 39, 29, 19
     // (which fits in line with the grid button coordinates).
@@ -48,9 +52,9 @@ fn decode_control_button(btn: u8) -> Button {
     // In fact, Launchy considers the right-side control buttons as
     // grid buttons.
     match btn {
-        91..=98 => Button::ControlButton { index: btn - 91 },
+        91..=98 => Some(Button::ControlButton { index: btn - 91 }),
         19..=89 if btn % 10 == 9 => decode_grid_button(btn),
-        _ => panic!("Unexpected control button value {}", btn),
+        _ => None,
     }
 }
 
@@ -70,44 +74,27 @@ impl crate::InputDevice for Input {
 
     fn decode_message(_timestamp: u64, data: &[u8]) -> Message {
         match data {
-            // Grid button
-            &[0x90, button, velocity] => {
-                let button = decode_grid_button(button);
-
-                match velocity {
-                    0 => Message::Release { button },
-                    127 => Message::Press { button },
-                    other => panic!("Unexpected grid note-on velocity {}", other),
-                }
-            }
-            // Control button
-            &[0xB0, number, velocity] => {
-                let button = decode_control_button(number);
-
-                match velocity {
-                    0 => Message::Release { button },
-                    127 => Message::Press { button },
-                    other => panic!("Unexpected grid note-on velocity {}", other),
-                }
-            }
-            // Implement release (actively used)
-            &[0x80, button, extra] => {
-                // TODO: figure out what extra is, appears to be 0x40 for all buttons
-                if extra != 0x40 {
-                    panic!("Unexpected grid note-off extra byte {}", extra);
-                }
-
-                let button = decode_grid_button(button);
-
-                Message::Release { button }
-            }
+            &[0x90, button, velocity] => match (decode_grid_button(button), velocity) {
+                (Some(button), 0) => Message::Release { button },
+                (Some(button), 127) => Message::Press { button },
+                _ => Message::Unknown(data.to_vec()),
+            },
+            &[0xB0, number, velocity] => match (decode_control_button(number), velocity) {
+                (Some(button), 0) => Message::Release { button },
+                (Some(button), 127) => Message::Press { button },
+                _ => Message::Unknown(data.to_vec()),
+            },
+            &[0x80, button, _] => match decode_grid_button(button) {
+                Some(button) => Message::Release { button },
+                None => Message::Unknown(data.to_vec()),
+            },
             // Response to a Device Inquiry
-            &[240, 126, 0, 6, 2, 0, 32, 41, 19, 1, 0, 0, v1, v2, v3, v4, 247] => {
+            &[240, 126, _, 6, 2, 0, 32, 41, 19, 1, 0, 0, v1, v2, v3, v4, 247] => {
                 Message::ApplicationVersion(Version {
                     bytes: [v1, v2, v3, v4],
                 })
             }
-            &[240, 126, 0, 6, 2, 0, 32, 41, 19, 17, 0, 0, v1, v2, v3, v4, 247] => {
+            &[240, 126, _, 6, 2, 0, 32, 41, 19, 17, 0, 0, v1, v2, v3, v4, 247] => {
                 Message::BootloaderVersion(Version {
                     bytes: [v1, v2, v3, v4],
                 })
@@ -118,10 +105,10 @@ impl crate::InputDevice for Input {
                 _ => SleepMode::Wake,
             }),
             // Response to layout command
-            &[240, 0, 32, 41, 2, 13, 14, layout, 247] => Message::ChangeLayout(layout.into()),
+            &[240, 0, 32, 41, 2, 13, 14, layout @ 0..=1, 247] => Message::ChangeLayout(layout.into()),
             // Response to brightness query
             &[240, 0, 32, 41, 2, 13, 8, brightness, 247] => Message::Brightness(brightness),
-            other => panic!("Unexpected midi message: {:?}", other),
+            _ => Message::Unknown(data.to_vec()),
         }
     }
 }

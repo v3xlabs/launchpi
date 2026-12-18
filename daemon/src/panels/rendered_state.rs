@@ -261,6 +261,12 @@ impl RgbaColor {
         }
     }
 
+    pub fn over_black(&self) -> (u8, u8, u8) {
+        let alpha = u16::from(self.alpha);
+        let channel = |value: u8| (u16::from(value) * alpha / u16::from(u8::MAX)) as u8;
+        (channel(self.red), channel(self.green), channel(self.blue))
+    }
+
     /// Accepts `#rgb`, `#rrggbb` and `#rrggbbaa`, with or without the leading hash. This is the
     /// wire format a plugin publishes a colour in, so it has to survive whatever an upstream API
     /// hands over.

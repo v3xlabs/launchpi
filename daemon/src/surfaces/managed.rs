@@ -1,7 +1,12 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    drivers::streamdeck::model::{StreamDeckModel, STREAM_DECK_NETWORK_DOCK, STREAM_DECK_STUDIO},
+    drivers::{
+        streamdeck::model::{StreamDeckModel, STREAM_DECK_NETWORK_DOCK, STREAM_DECK_STUDIO},
+        DeviceModel,
+    },
     events::ServerEvent,
     identifiers::{PanelId, SurfaceId},
     surfaces::{
@@ -149,11 +154,11 @@ pub struct UpdateSurface {
     pub is_enabled: bool,
 }
 
-pub struct NewSurface<'a> {
+pub struct NewSurface {
     pub name: String,
     pub connection: Connection,
     pub serial_number: Option<String>,
-    pub model: &'a StreamDeckModel,
+    pub model: DeviceModel,
     pub brightness: u8,
     pub parent_surface_id: Option<SurfaceId>,
 }
@@ -166,14 +171,14 @@ pub struct UsbAttachment {
 }
 
 impl SurfaceRegistry {
-    pub fn surface_for_model(&self, new: NewSurface<'_>) -> Result<ManagedSurface, String> {
+    pub fn surface_for_model(&self, new: NewSurface) -> Result<ManagedSurface, String> {
         let mut surface = ManagedSurface {
             surface_id: self.create_surface_id()?,
             name: new.name,
             connection: new.connection,
             serial_number: new.serial_number,
-            model: new.model.name.to_string(),
-            layout: new.model.layout,
+            model: new.model.name().to_string(),
+            layout: new.model.layout(),
             capabilities: new.model.capabilities(),
             active_panel_id: None,
             requested_panel_id: None,
@@ -218,10 +223,8 @@ impl SurfaceRegistry {
         self.discovered.read().unwrap().get(discovery_id).cloned()
     }
     pub fn add_managed(&self, surface: ManagedSurface) -> ManagedSurface {
-        self.managed
-            .write()
-            .unwrap()
-            .insert(surface.surface_id.0.clone(), surface.clone());
+        let mut managed = self.managed.write().unwrap();
+        managed.insert(surface.surface_id.0.clone(), surface.clone());
         self.emit(ServerEvent::Changed);
         surface
     }
@@ -312,8 +315,9 @@ impl SurfaceRegistry {
     pub fn attach_usb(
         &self,
         serial_number: &str,
-        model: &StreamDeckModel,
+        model: impl Into<DeviceModel>,
     ) -> Result<UsbAttachment, String> {
+        let model = model.into();
         if let Some(surface) = self.managed_by_usb_serial(serial_number) {
             return Ok(UsbAttachment {
                 surface,
@@ -321,7 +325,7 @@ impl SurfaceRegistry {
             });
         }
         let candidate = self.surface_for_model(NewSurface {
-            name: format!("{} {serial_number}", model.name),
+            name: model.usb_name(serial_number),
             connection: Connection::Usb,
             serial_number: Some(serial_number.to_string()),
             model,
@@ -340,6 +344,7 @@ impl SurfaceRegistry {
                 },
                 None => {
                     managed.insert(candidate.surface_id.0.clone(), candidate.clone());
+                    self.emit(ServerEvent::Changed);
                     UsbAttachment {
                         surface: candidate,
                         is_new: true,
@@ -347,9 +352,6 @@ impl SurfaceRegistry {
                 }
             }
         };
-        if attachment.is_new {
-            self.emit(ServerEvent::Changed);
-        }
         Ok(attachment)
     }
     /// Asks the USB driver to look at the plugged-in decks again, for a deck that was just
@@ -395,9 +397,9 @@ impl SurfaceRegistry {
                 (true, Connection::Network { .. }) => SurfaceStatus::Connecting,
             };
             surface.last_error = None;
+            self.emit(ServerEvent::Changed);
             surface.clone()
         };
-        self.emit(ServerEvent::Changed);
         Some(surface)
     }
     pub fn update_status(
@@ -406,16 +408,45 @@ impl SurfaceRegistry {
         status: SurfaceStatus,
         last_error: Option<String>,
     ) {
-        let changed = {
+        self.set_status_if(surface_id, status, last_error, |_| true);
+    }
+
+    pub fn update_session_status(
+        &self,
+        surface_id: &SurfaceId,
+        is_active: &AtomicBool,
+        status: SurfaceStatus,
+        last_error: Option<String>,
+    ) -> bool {
+        self.set_status_if(surface_id, status, last_error, |surface| {
+            surface.is_enabled && is_active.load(Ordering::Acquire)
+        })
+    }
+
+    fn set_status_if(
+        &self,
+        surface_id: &SurfaceId,
+        status: SurfaceStatus,
+        last_error: Option<String>,
+        may_publish: impl FnOnce(&ManagedSurface) -> bool,
+    ) -> bool {
+        let (is_published, changed) = {
             let mut managed = self.managed.write().unwrap();
             match managed.get_mut(&surface_id.0) {
-                Some(surface) => {
+                Some(surface) if may_publish(surface) => {
                     let changed = surface.status != status || surface.last_error != last_error;
                     surface.status = status.clone();
                     surface.last_error = last_error.clone();
-                    changed
+                    if changed {
+                        self.emit(ServerEvent::DeviceStatus {
+                            surface_id: surface_id.clone(),
+                            status: status.clone(),
+                            last_error: last_error.clone(),
+                        });
+                    }
+                    (true, changed)
                 }
-                None => false,
+                _ => (false, false),
             }
         };
         if changed {
@@ -425,12 +456,8 @@ impl SurfaceRegistry {
                 None => (SurfaceLogLevel::Info, label.to_string()),
             };
             self.log(surface_id, level, message);
-            self.emit(ServerEvent::DeviceStatus {
-                surface_id: surface_id.clone(),
-                status,
-                last_error,
-            });
         }
+        is_published
     }
 }
 

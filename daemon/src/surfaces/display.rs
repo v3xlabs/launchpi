@@ -245,7 +245,7 @@ mod tests {
         let (_active, mut commands, _brightness) = registry.activate(&surface_id);
 
         assert!(registry.record_key_state(&surface_id, 0, true));
-        while commands.try_recv().is_ok() {}
+        while commands.try_recv().is_some() {}
         registry
             .set_display_off_for(std::slice::from_ref(&surface_id), true)
             .expect("the Stream Deck can turn its display off");
@@ -266,7 +266,7 @@ mod tests {
         assert!(emitted_release);
         assert!(registry.inventory().key_states.is_empty());
         let mut rendered_release = false;
-        while let Ok(command) = commands.try_recv() {
+        while let Some(command) = commands.try_recv() {
             if matches!(command, SurfaceCommand::RenderKey(rendering) if rendering.key_index == 0) {
                 rendered_release = true;
             }

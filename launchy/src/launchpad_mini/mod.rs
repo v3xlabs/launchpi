@@ -109,6 +109,7 @@ impl crate::DeviceSpec for Spec {
             Message::TextEndedOrLooped => None,
             Message::DeviceInquiry(_) => None,
             Message::VersionInquiry(_) => None,
+            Message::Unknown(_) => None,
         }
     }
 }

@@ -224,7 +224,7 @@ async fn add_device(
                 port: request.port.unwrap_or_else(session::default_port),
             },
             serial_number: request.serial_number,
-            model,
+            model: model.into(),
             brightness: default_brightness(),
             parent_surface_id: None,
         })
@@ -261,7 +261,7 @@ async fn add_discovered_device(
                 port: discovered.port,
             },
             serial_number: discovered.serial_number,
-            model,
+            model: model.into(),
             brightness: default_brightness(),
             parent_surface_id: None,
         })

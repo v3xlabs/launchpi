@@ -198,7 +198,7 @@ mod tests {
                 name: "XL".to_string(),
                 connection: Connection::Usb,
                 serial_number: Some("XL-1".to_string()),
-                model: &STREAM_DECK_XL,
+                model: (&STREAM_DECK_XL).into(),
                 brightness: 100,
                 parent_surface_id: None,
             })

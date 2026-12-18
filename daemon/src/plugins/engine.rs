@@ -1190,7 +1190,7 @@ mod tests {
     }
 
     async fn next_fill(
-        commands: &mut mpsc::Receiver<crate::surfaces::command::SurfaceCommand>,
+        commands: &mut crate::surfaces::queue::Commands,
     ) -> Option<crate::panels::rendered_state::RgbaColor> {
         use crate::surfaces::command::SurfaceCommand;
 
@@ -1256,7 +1256,7 @@ mod tests {
                 0,
             )
             .expect("the subpanel opens");
-        while commands.try_recv().is_ok() {}
+        while commands.try_recv().is_some() {}
         let reference = VariableRef::new("test.default", "tab.color");
         let green = RgbaColor::opaque(0x22, 0xc5, 0x5e);
 

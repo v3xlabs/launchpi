@@ -7,6 +7,6 @@ dev:
 web:
     cd web && pnpm dev
 
-build:
+build *cargo_flags:
     cd web && pnpm build
-    cd daemon && cargo build --release
+    cd daemon && cargo build --release {{cargo_flags}}

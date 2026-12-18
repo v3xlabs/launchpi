@@ -246,10 +246,8 @@ mod tests {
         assert_eq!(fill_of(&empty_key), Some(RgbaColor::opaque(0, 0, 0)));
     }
 
-    fn next_rendering(
-        commands: &mut tokio::sync::mpsc::Receiver<SurfaceCommand>,
-    ) -> Option<KeyRendering> {
-        match commands.try_recv().ok()? {
+    fn next_rendering(commands: &mut crate::surfaces::queue::Commands) -> Option<KeyRendering> {
+        match commands.try_recv()? {
             SurfaceCommand::RenderKey(rendering) => Some(rendering),
             SurfaceCommand::RenderDialColor { .. } => None,
         }
@@ -301,7 +299,7 @@ mod tests {
 
         registry.refresh_key(&surface_id, 0);
         assert!(
-            commands.try_recv().is_err(),
+            commands.try_recv().is_none(),
             "an unchanged resolution should never reach the device"
         );
 

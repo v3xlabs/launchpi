@@ -15,6 +15,8 @@ pub enum Message {
     DeviceInquiry(DeviceInquiry),
     /// The response to a [version inquiry request](super::Output::request_version_inquiry)
     VersionInquiry(VersionInquiry),
+    /// Bytes this decoder does not know
+    Unknown(Vec<u8>),
 }
 
 fn decode_grid_button(btn: u8) -> Button {
@@ -50,19 +52,12 @@ impl crate::InputDevice for Input {
                 match velocity {
                     0 => Message::Release { button },
                     127 => Message::Press { button },
-                    other => panic!("Unexpected grid note-on velocity {}", other),
+                    _ => Message::Unknown(data.to_vec()),
                 }
             }
-            &[0x80, button, extra] => {
-                // TODO: figure out what extra is, appears to be 0x40 for all buttons
-                if extra != 0x40 {
-                    panic!("Unexpected grid note-off extra byte {}", extra);
-                }
-
-                let button = decode_grid_button(button);
-
-                Message::Release { button }
-            }
+            &[0x80, button, _] => Message::Release {
+                button: decode_grid_button(button),
+            },
             // Controller change
             &[0xB0, number @ 104..=111, velocity] => {
                 let button = Button::ControlButton {
@@ -72,13 +67,11 @@ impl crate::InputDevice for Input {
                 match velocity {
                     0 => Message::Release { button },
                     127 => Message::Press { button },
-                    other => panic!("Unexpected control note-on velocity {}", other),
+                    _ => Message::Unknown(data.to_vec()),
                 }
             }
             &[0xB0, 0, 3] => Message::TextEndedOrLooped,
-            // YES we have no note off message handler here because it's not used by the launchpad.
-            // It sends zero-velocity note-on messages instead.
-            other => panic!("Unexpected midi message: {:?}", other),
+            _ => Message::Unknown(data.to_vec()),
         }
     }
 }

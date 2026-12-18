@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(unasked.requested_panel_id, None);
         let black = RgbaColor::opaque(0, 0, 0);
         let (mut keys, mut rings) = (Vec::new(), Vec::new());
-        while let Ok(command) = commands.try_recv() {
+        while let Some(command) = commands.try_recv() {
             match command {
                 SurfaceCommand::RenderKey(rendering) => keys.push(rendering),
                 SurfaceCommand::RenderDialColor {
@@ -412,7 +412,7 @@ mod tests {
                     name: "XL".to_string(),
                     connection: Connection::Usb,
                     serial_number: Some("XL-1".to_string()),
-                    model: &STREAM_DECK_XL,
+                    model: (&STREAM_DECK_XL).into(),
                     brightness: 100,
                     parent_surface_id: None,
                 })

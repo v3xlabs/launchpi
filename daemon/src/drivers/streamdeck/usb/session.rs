@@ -12,7 +12,7 @@ use std::{
 use async_hid::{AsyncHidFeatureHandle, AsyncHidRead, AsyncHidWrite, DeviceId, HidBackend};
 use tokio::{
     runtime,
-    sync::{mpsc, oneshot, watch},
+    sync::{oneshot, watch},
     time::sleep,
 };
 use tracing::{debug, info, warn};
@@ -23,14 +23,15 @@ use crate::{
         input::{self, Input},
         key_image::render_key_image,
         model::{KeyImage, StreamDeckModel},
-        queue::RenderQueue,
         reports::{self, FEATURE_REPORT_SIZE},
     },
     identifiers::SurfaceId,
     state::AppState,
     surfaces::{
-        command::{KeyRendering, SurfaceCommand},
+        command::KeyRendering,
+        connection::SessionEnd,
         managed::SurfaceStatus,
+        queue::{Commands, RenderQueue},
         registry::SurfaceRegistry,
     },
 };
@@ -218,8 +219,11 @@ where
     }
 
     let surface_id = surface.surface_id;
-    surfaces.update_status(&surface_id, SurfaceStatus::Connecting, None);
     let (is_active, mut commands, mut brightness) = surfaces.activate(&surface_id);
+    if !surfaces.update_session_status(&surface_id, &is_active, SurfaceStatus::Connecting, None) {
+        surfaces.release(&surface_id, &is_active);
+        return Ok(());
+    }
     let mut input = InputLoop {
         surfaces,
         surface_id: &surface_id,
@@ -238,10 +242,10 @@ where
         output
             .start(surfaces.active_key_renderings(&surface_id), percent)
             .await?;
-        if !is_active.load(Ordering::Acquire) {
+        if !surfaces.update_session_status(&surface_id, &is_active, SurfaceStatus::Connected, None)
+        {
             return Ok(());
         }
-        surfaces.update_status(&surface_id, SurfaceStatus::Connected, None);
         info!(
             surface_id = surface_id.0,
             serial_number = identity.serial_number,
@@ -263,13 +267,13 @@ where
         } => result,
     };
 
-    if surfaces.release(&surface_id, &is_active) {
-        let last_error = outcome
-            .as_ref()
-            .err()
-            .filter(|error| !error.is_unplug())
-            .map(ToString::to_string);
-        surfaces.update_status(&surface_id, SurfaceStatus::Unavailable, last_error);
+    let last_error = outcome
+        .as_ref()
+        .err()
+        .filter(|error| !error.is_unplug())
+        .map(ToString::to_string);
+    if surfaces.end_session(&surface_id, &is_active, last_error) == SessionEnd::ReportedUnavailable
+    {
         info!(
             surface_id = surface_id.0,
             serial_number = identity.serial_number,
@@ -374,7 +378,7 @@ impl<W: AsyncHidWrite, F: AsyncHidFeatureHandle> OutputLoop<'_, W, F> {
     /// Ends when the surface is deactivated, which closes both channels.
     async fn run(
         &mut self,
-        commands: &mut mpsc::Receiver<SurfaceCommand>,
+        commands: &mut Commands,
         brightness: &mut watch::Receiver<u8>,
     ) -> Result<(), SessionError> {
         let mut pending = RenderQueue::default();
@@ -387,7 +391,7 @@ impl<W: AsyncHidWrite, F: AsyncHidFeatureHandle> OutputLoop<'_, W, F> {
                     pending.push(command);
                     // Everything already queued is collapsed into this one pass, so a burst of
                     // repaints costs one image per key.
-                    while let Ok(next) = commands.try_recv() {
+                    while let Some(next) = commands.try_recv() {
                         pending.push(next);
                     }
                     drop(pending.take_dials());

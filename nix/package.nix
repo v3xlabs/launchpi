@@ -13,6 +13,7 @@
   pnpmConfigHook,
   fetchPnpmDeps,
   jack2,
+  withJack ? false,
 }:
 rustPlatform.buildRustPackage {
   pname = "launchpi";
@@ -41,18 +42,19 @@ rustPlatform.buildRustPackage {
     pnpmConfigHook
   ];
 
-  buildInputs = [
-    alsa-lib
-    fontconfig
-    pango
-    cairo
-    glib
-    jack2
-  ];
+  buildInputs =
+    [
+      alsa-lib
+      fontconfig
+      pango
+      cairo
+      glib
+    ]
+    ++ lib.optional withJack jack2;
 
   buildPhase = ''
     runHook preBuild
-    just build
+    just build ${lib.optionalString withJack "--features jack"}
     runHook postBuild
   '';
 

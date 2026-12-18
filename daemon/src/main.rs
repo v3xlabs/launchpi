@@ -68,6 +68,7 @@ async fn main() {
     }
 
     drivers::streamdeck::usb::discovery::start(state.clone());
+    drivers::launchpad::discovery::start(state.clone());
 
     if config::device_discovery_enabled() {
         if let Err(error) = drivers::streamdeck::tcp::discovery::start_discovery(state.clone()) {

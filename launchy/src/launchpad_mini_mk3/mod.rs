@@ -66,7 +66,8 @@ impl crate::DeviceSpec for Spec {
             | Message::BootloaderVersion(_)
             | Message::SleepMode(_)
             | Message::Brightness(_)
-            | Message::ChangeLayout(_) => None,
+            | Message::ChangeLayout(_)
+            | Message::Unknown(_) => None,
         }
     }
 }

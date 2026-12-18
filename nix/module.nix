@@ -160,6 +160,8 @@
           "Stream Deck Neo"
           "Stream Deck Studio"
           "Stream Deck Network Dock"
+          "Launchpad Mini Mk2"
+          "Launchpad Mini Mk3"
         ];
       };
       active_panel_id = lib.mkOption {type = types.nullOr types.str; default = null;};
@@ -380,7 +382,7 @@ in {
         Restart = "on-failure";
         RestartSec = 5;
         StateDirectory = "launchpi";
-        SupplementaryGroups = cfg.extraGroups;
+        SupplementaryGroups = ["audio"] ++ cfg.extraGroups;
       };
       environment = {
         LAUNCHPI_CACHE_DIR = cfg.cacheDir;

@@ -17,12 +17,11 @@ use tracing::{debug, warn};
 use crate::{
     assets::AssetStore,
     drivers::streamdeck::{
-        key_image::{render_key_image, rgb},
+        key_image::render_key_image,
         model::{
             model_by_name, BrightnessProtocol, KeyImage, STREAM_DECK_STUDIO, STREAM_DECK_XL,
             STUDIO_KEY_IMAGE,
         },
-        queue::RenderQueue,
         reports,
     },
     panels::rendered_state::RgbaColor,
@@ -31,6 +30,7 @@ use crate::{
         dials::DIAL_RING_SEGMENTS,
         logs::SurfaceLogLevel,
         managed::ManagedSurface,
+        queue::{Commands, RenderQueue},
     },
 };
 
@@ -90,7 +90,7 @@ impl PendingRenders {
 pub(super) async fn write_loop<W: AsyncWrite + Unpin>(
     mut writer: W,
     is_network_dock: bool,
-    commands: &mut mpsc::Receiver<SurfaceCommand>,
+    commands: &mut Commands,
     brightness: &mut watch::Receiver<u8>,
     replies: &mut mpsc::Receiver<OutboundReport>,
     io: &ConnectionIo<'_>,
@@ -128,7 +128,7 @@ pub(super) async fn write_loop<W: AsyncWrite + Unpin>(
                 // Everything already queued is collapsed into this one pass, so a burst of dial
                 // detents costs one ring report instead of one per detent.
                 let mut coalesced = 0_u64;
-                while let Ok(next) = commands.try_recv() {
+                while let Some(next) = commands.try_recv() {
                     pending.push(next);
                     coalesced += 1;
                 }
@@ -278,7 +278,7 @@ pub(super) async fn send_knob_color<W: AsyncWrite + Unpin>(
             "invalid Stream Deck Studio dial index {dial_index}"
         ));
     }
-    let (red, green, blue) = rgb(&color);
+    let (red, green, blue) = color.over_black();
     let mut knob_report = vec![0_u8; LEGACY_RESPONSE_SIZE];
     knob_report[..6].copy_from_slice(&[0x02, DIAL_KNOB_COMMAND, dial_index, red, green, blue]);
     send_report(stream, transport, &knob_report).await
@@ -297,7 +297,7 @@ pub(super) async fn send_dial_ring<W: AsyncWrite + Unpin>(
         ));
     }
     let ring_segments = usize::from(DIAL_RING_SEGMENTS);
-    let (red, green, blue) = rgb(&color);
+    let (red, green, blue) = color.over_black();
     let mut segments = vec![[0_u8; 3]; ring_segments];
     for segment in segments
         .iter_mut()

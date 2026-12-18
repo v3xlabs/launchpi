@@ -125,11 +125,26 @@ USB discovery does not depend on `LAUNCHPI_DISCOVERY`, which controls mDNS only.
 The NixOS module grants the service group read and write access to supported Stream Deck `hidraw` nodes.
 On other Linux installations, the daemon's user needs equivalent access.
 
+Launchpi also finds the Launchpad Mini Mk2 and the Launchpad Mini Mk3 over MIDI at startup and within two seconds of plugging one in.
+A Launchpad reports no serial number, so its model name is stored as `serial_number`, and the daemon drives one Launchpad of each model.
+Every button is a key on a 9 by 9 grid, with key index `row * 9 + column`; the top-right cell is the logo and has no key.
+A key lights in the colour of its first `fill` layer that resolves, and text, images and borders do not show.
+Launchpads are reached through the MIDI backend the daemon was built with, see [MIDI backend](#midi-backend).
+
 Connection status and last error are runtime state and never appear here.
 Network Dock children are enumerated from the dock at connect time and are not
 persisted either; adding one by hand has no effect. A child's preferred
 brightness is stored on its Network Dock parent and inherited when the child is
 enumerated again.
+
+## MIDI backend
+
+The daemon talks MIDI through one backend, chosen when it is built, because midir compiles one backend per build.
+
+| Backend | Build | Needs at runtime |
+| --- | --- | --- |
+| ALSA sequencer (default) | `cargo build`, or the Nix package as is | Read and write access to `/dev/snd/seq`, which the `audio` group has on most distributions. The NixOS module adds the service user to `audio`. |
+| JACK | `cargo build --features jack`, or `launchpi.override { withJack = true; }` | A JACK server the daemon's user can reach, with the Launchpad's MIDI ports in its graph: PipeWire's JACK bridge, or `jackd` with `a2jmidid -e`. midir does not start a server. Under the NixOS module the service runs as `launchpi`, so a desktop user's session server is not reachable unless it is shared with that user. |
 
 ## panels.toml
 

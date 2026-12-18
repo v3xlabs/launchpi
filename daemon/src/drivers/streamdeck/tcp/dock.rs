@@ -149,7 +149,7 @@ pub(super) fn register_network_dock_child(
             port: child_port,
         },
         serial_number,
-        model,
+        model: model.into(),
         brightness: parent.brightness,
         parent_surface_id: Some(parent_surface_id.clone()),
     }) {

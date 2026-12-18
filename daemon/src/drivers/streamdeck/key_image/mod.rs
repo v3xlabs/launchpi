@@ -58,16 +58,6 @@ pub fn render_key_image(
     Ok(encoded)
 }
 
-/// The alpha-weighted colour a layer paints with.
-pub fn rgb(color: &RgbaColor) -> (u8, u8, u8) {
-    let alpha = u16::from(color.alpha);
-    (
-        (u16::from(color.red) * alpha / u16::from(u8::MAX)) as u8,
-        (u16::from(color.green) * alpha / u16::from(u8::MAX)) as u8,
-        (u16::from(color.blue) * alpha / u16::from(u8::MAX)) as u8,
-    )
-}
-
 /// One key being drawn: packed RGB, `side` pixels square.
 struct Canvas {
     side: usize,
@@ -125,7 +115,7 @@ impl Canvas {
                 font_size,
             } => self.draw_text(
                 text,
-                rgb(color),
+                color.over_black(),
                 *anchor,
                 font_family,
                 *font_size,
@@ -137,9 +127,15 @@ impl Canvas {
                 color,
                 edge,
                 thickness,
-            } => self.draw_bar(*value, *maximum, rgb(color), *edge, usize::from(*thickness)),
+            } => self.draw_bar(
+                *value,
+                *maximum,
+                color.over_black(),
+                *edge,
+                usize::from(*thickness),
+            ),
             ResolvedLayer::Border { color, width } => {
-                self.draw_border(rgb(color), usize::from(*width))
+                self.draw_border(color.over_black(), usize::from(*width))
             }
         }
     }
@@ -172,7 +168,7 @@ impl Canvas {
         };
         let size = (self.side * usize::from(scale_percent) / 100).max(1);
         let (left, top) = self.anchored_origin(size, anchor);
-        let tint = tint.map(rgb);
+        let tint = tint.map(RgbaColor::over_black);
         let shade = |channel: u8, tint: u8| ((u16::from(channel) * u16::from(tint)) / 255) as u8;
         let recolour = |color: (u8, u8, u8)| match tint {
             Some(tint) => (

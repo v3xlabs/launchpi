@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     config::write_toml,
-    drivers::streamdeck::model::{model_by_name, STREAM_DECK},
+    drivers::{streamdeck::model::STREAM_DECK, DeviceModel},
     identifiers::{PanelId, SurfaceId},
     surfaces::{
         layout::{SurfaceCapabilities, SurfaceLayout},
@@ -76,7 +76,7 @@ impl TryFrom<ConfiguredDevice> for ManagedSurface {
             (Connection::Usb, true) => SurfaceStatus::Unavailable,
             (Connection::Usb, false) => SurfaceStatus::Disabled,
         };
-        let model = model_by_name(&device.model);
+        let model = DeviceModel::by_name(&device.model);
         Ok(Self {
             surface_id: device.surface_id,
             name: device.name,
@@ -84,10 +84,10 @@ impl TryFrom<ConfiguredDevice> for ManagedSurface {
             serial_number: device.serial_number,
             layout: device
                 .layout
-                .unwrap_or_else(|| model.map_or(STREAM_DECK.layout, |model| model.layout)),
-            capabilities: device
-                .capabilities
-                .unwrap_or_else(|| model.unwrap_or(&STREAM_DECK).capabilities()),
+                .unwrap_or_else(|| model.map_or(STREAM_DECK.layout, DeviceModel::layout)),
+            capabilities: device.capabilities.unwrap_or_else(|| {
+                model.map_or(STREAM_DECK.capabilities(), DeviceModel::capabilities)
+            }),
             model: device.model,
             requested_panel_id: device.active_panel_id.clone(),
             active_panel_id: device.active_panel_id,
@@ -155,7 +155,7 @@ impl PersistedDevice {
         if let Some(is_enabled) = table.remove("is_enabled") {
             table.insert("enable".to_string(), is_enabled);
         }
-        if model_by_name(&self.model).is_some() {
+        if DeviceModel::by_name(&self.model).is_some() {
             table.remove("layout");
             table.remove("capabilities");
         }
@@ -357,6 +357,26 @@ is_enabled = false
             nix.get("enable").and_then(toml::Value::as_bool),
             Some(false)
         );
+    }
+
+    #[test]
+    fn a_launchpad_named_by_its_model_alone_takes_its_own_grid_and_capabilities() {
+        let devices = parse("version = 3\n[[devices]]\nsurface_id = \"pad\"\nname = \"Pad\"\nmodel = \"Launchpad Mini Mk3\"\nconnection_kind = \"usb\"\nserial_number = \"Launchpad Mini Mk3\"\nis_enabled = true\n")
+            .expect("a Launchpad loads");
+
+        assert_eq!(
+            devices[0].layout,
+            SurfaceLayout::Grid {
+                columns: 9,
+                rows: 9
+            }
+        );
+        assert!(devices[0].capabilities.supports_color);
+        assert!(!devices[0].capabilities.supports_text);
+        let nix = PersistedDevice::from(devices[0].clone())
+            .nix_settings()
+            .expect("a device exports to nix");
+        assert!(!nix.contains_key("layout") && !nix.contains_key("capabilities"));
     }
 
     #[test]
