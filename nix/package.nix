@@ -21,12 +21,7 @@ rustPlatform.buildRustPackage {
   src = lib.cleanSource ../.;
 
   cargoRoot = "daemon";
-  cargoLock = {
-    lockFile = ../daemon/Cargo.lock;
-    outputHashes = {
-      "launchy-0.3.0" = "sha256-DdqTCZiyOckjdiPeh2mu8FyCIsHv5sNigJkcAaZCB8Y=";
-    };
-  };
+  cargoLock.lockFile = ../daemon/Cargo.lock;
 
   pnpmRoot = "web";
   pnpmDeps = fetchPnpmDeps {
