@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{atomic::AtomicBool, Arc};
 
 use crate::{
     assets::AssetStore,
@@ -166,20 +166,61 @@ impl AppState {
         Ok(format!("{configuration}\n# values.toml\n{values}"))
     }
 
-    pub fn update_status(
+    pub fn update_session_status(
         &self,
         surface_id: &SurfaceId,
+        is_active: &AtomicBool,
         status: SurfaceStatus,
         last_error: Option<String>,
-    ) {
-        self.surfaces
-            .update_status(surface_id, status.clone(), last_error.clone());
-        let persistence = self.persistence.clone();
-        let surface_id = surface_id.0.clone();
-        tokio::spawn(async move {
-            let _ = persistence
-                .record_status(surface_id, status, last_error)
-                .await;
-        });
+    ) -> bool {
+        let is_published = self.surfaces.update_session_status(
+            surface_id,
+            is_active,
+            status.clone(),
+            last_error.clone(),
+        );
+        if is_published {
+            let persistence = self.persistence.clone();
+            let surface_id = surface_id.0.clone();
+            tokio::spawn(async move {
+                let _ = persistence
+                    .record_status(surface_id, status, last_error)
+                    .await;
+            });
+        }
+        is_published
+    }
+}
+
+#[cfg(test)]
+impl AppState {
+    pub async fn scratch(surfaces: Arc<SurfaceRegistry>, home: &std::path::Path) -> Self {
+        let persistence = Arc::new(Persistence::scratch(home).await);
+        let (assets_ready, assets_ready_receiver) = tokio::sync::mpsc::channel::<String>(8);
+        let assets = Arc::new(
+            AssetStore::open(home.join("assets"), reqwest::Client::new(), assets_ready)
+                .expect("a scratch asset store"),
+        );
+        let plugins = PluginEngine::start(
+            surfaces.clone(),
+            surfaces.variables(),
+            PluginDirectory::open(home).expect("a plugin directory"),
+            persistence.clone(),
+            home.join("values.toml"),
+            assets.clone(),
+            assets_ready_receiver,
+            surfaces.take_input_receiver().expect("the input receiver"),
+        )
+        .await;
+        let baseline = Arc::new(
+            Snapshot::new(&Self::entries(&surfaces, &plugins)).expect("a configuration snapshot"),
+        );
+        Self {
+            surfaces,
+            plugins,
+            assets,
+            persistence,
+            baseline,
+        }
     }
 }

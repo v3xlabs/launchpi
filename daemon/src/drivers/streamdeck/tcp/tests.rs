@@ -1,16 +1,25 @@
-use std::sync::atomic::AtomicU64;
+use std::sync::{atomic::AtomicU64, Arc};
+
+use tokio::sync::mpsc;
 
 use super::{
     dock::{parse_child_device_info, parse_primary_device_info},
     output::{brightness_report, tcp_96px_key_face, PendingRenders, DIAL_RING_COMMAND},
-    wire::{TransportMode, LEGACY_RESPONSE_SIZE},
+    receive::{handle_legacy_packet, ConnectionStats},
+    wire::{TransportMode, LEGACY_PACKET_SIZE, LEGACY_RESPONSE_SIZE},
 };
 use crate::{
     drivers::streamdeck::model::{
         BrightnessProtocol, ELGATO_VENDOR_ID, NETWORK_DOCK_PRODUCT_ID, STUDIO_KEY_IMAGE,
     },
+    identifiers::SurfaceId,
     panels::rendered_state::{Anchor9, ResolvedLayer, RgbaColor},
-    surfaces::command::{KeyRendering, SurfaceCommand},
+    state::AppState,
+    surfaces::{
+        command::{KeyRendering, SurfaceCommand},
+        fixtures::{default_panel, registry_with_studio},
+        managed::SurfaceStatus,
+    },
 };
 
 fn label(text: &str) -> ResolvedLayer {
@@ -185,4 +194,36 @@ fn rejects_non_child_and_truncated_reports() {
     let mut payload = [0_u8; 128];
     payload[0..5].copy_from_slice(&[0x01, 0x0b, 0x7c, 0x00, 0x01]);
     assert_eq!(parse_child_device_info(&payload), None);
+}
+
+#[tokio::test]
+async fn a_keepalive_after_a_disable_is_refused_and_acknowledges_nothing() {
+    let home = std::env::temp_dir().join(format!("launchpi-tcp-{}", std::process::id()));
+    let surfaces = Arc::new(registry_with_studio(vec![default_panel()]));
+    let surface_id = SurfaceId("stream-deck-studio-1".to_string());
+    let (is_active, _commands, _brightness) = surfaces.activate(&surface_id);
+    let state = AppState::scratch(surfaces.clone(), &home).await;
+    let (replies, mut queued) = mpsc::channel(1);
+    let mut keepalive = [0_u8; LEGACY_PACKET_SIZE];
+    keepalive[0] = 1;
+    keepalive[1] = 10;
+
+    surfaces.set_enabled(&surface_id.0, false);
+    let result = handle_legacy_packet(
+        &state,
+        &surface_id,
+        &is_active,
+        &keepalive,
+        &mut ConnectionStats::new(),
+        &replies,
+    );
+
+    let status = surfaces.managed(&surface_id).expect("the device").status;
+    std::fs::remove_dir_all(&home).expect("clean up the scratch directory");
+    assert!(result.is_err(), "the session ends instead of initialising");
+    assert!(
+        queued.try_recv().is_err(),
+        "nothing is sent to a retired session"
+    );
+    assert_eq!(status, SurfaceStatus::Disabled);
 }

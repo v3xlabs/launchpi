@@ -189,6 +189,8 @@ pub fn start_hold_expiry(surfaces: Arc<SurfaceRegistry>) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use tokio::sync::broadcast;
 
     use super::*;
@@ -207,9 +209,23 @@ mod tests {
         (registry, SurfaceId("stream-deck-studio-1".to_string()))
     }
 
+    fn publish(
+        registry: &SurfaceRegistry,
+        surface_id: &SurfaceId,
+        status: SurfaceStatus,
+        last_error: Option<String>,
+    ) {
+        assert!(registry.update_session_status(
+            surface_id,
+            &AtomicBool::new(true),
+            status,
+            last_error
+        ));
+    }
+
     fn connected_studio_registry() -> (SurfaceRegistry, SurfaceId) {
         let (registry, surface_id) = studio_registry();
-        registry.update_status(&surface_id, SurfaceStatus::Connected, None);
+        publish(&registry, &surface_id, SurfaceStatus::Connected, None);
         (registry, surface_id)
     }
 
@@ -433,7 +449,8 @@ mod tests {
             Err(SurfaceInputError::NotConnected(SurfaceStatus::Connecting))
         );
 
-        registry.update_status(
+        publish(
+            &registry,
             &surface_id,
             SurfaceStatus::Unavailable,
             Some("connection refused".to_string()),

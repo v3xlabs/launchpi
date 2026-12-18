@@ -74,7 +74,14 @@ pub fn start_connection_monitor(state: AppState, surface: ManagedSurface) {
 
             while is_active.load(Ordering::Acquire) {
                 attempt += 1;
-                state.update_status(&surface.surface_id, SurfaceStatus::Connecting, None);
+                if !state.update_session_status(
+                    &surface.surface_id,
+                    &is_active,
+                    SurfaceStatus::Connecting,
+                    None,
+                ) {
+                    break;
+                }
                 debug!(attempt, "connecting to Stream Deck");
 
                 let failure =
@@ -110,8 +117,9 @@ pub fn start_connection_monitor(state: AppState, surface: ManagedSurface) {
                             %error,
                             "Stream Deck connection ended with an error"
                         );
-                        state.update_status(
+                        state.update_session_status(
                             &surface.surface_id,
+                            &is_active,
                             SurfaceStatus::Unavailable,
                             Some(error),
                         );
@@ -153,6 +161,7 @@ async fn handle_connection(
         wait_for_handshake(
             state,
             &surface.surface_id,
+            is_active,
             &mut stream,
             &mut stats,
             &reply_sender,

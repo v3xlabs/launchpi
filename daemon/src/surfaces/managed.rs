@@ -459,15 +459,6 @@ impl SurfaceRegistry {
         };
         Some(surface)
     }
-    pub fn update_status(
-        &self,
-        surface_id: &SurfaceId,
-        status: SurfaceStatus,
-        last_error: Option<String>,
-    ) {
-        self.set_status_if(surface_id, status, last_error, |_| true);
-    }
-
     pub fn update_session_status(
         &self,
         surface_id: &SurfaceId,
@@ -475,22 +466,10 @@ impl SurfaceRegistry {
         status: SurfaceStatus,
         last_error: Option<String>,
     ) -> bool {
-        self.set_status_if(surface_id, status, last_error, |surface| {
-            surface.is_enabled && is_active.load(Ordering::Acquire)
-        })
-    }
-
-    fn set_status_if(
-        &self,
-        surface_id: &SurfaceId,
-        status: SurfaceStatus,
-        last_error: Option<String>,
-        may_publish: impl FnOnce(&ManagedSurface) -> bool,
-    ) -> bool {
         let (is_published, changed) = {
             let mut managed = self.managed.write().unwrap();
             match managed.get_mut(&surface_id.0) {
-                Some(surface) if may_publish(surface) => {
+                Some(surface) if surface.is_enabled && is_active.load(Ordering::Acquire) => {
                     let changed = surface.status != status || surface.last_error != last_error;
                     surface.status = status.clone();
                     surface.last_error = last_error.clone();

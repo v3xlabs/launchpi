@@ -92,6 +92,21 @@ impl Persistence {
 }
 
 #[cfg(test)]
+impl Persistence {
+    pub async fn scratch(directory: &std::path::Path) -> Self {
+        std::fs::create_dir_all(directory).expect("a scratch directory");
+        Self {
+            devices_path: directory.join("devices.toml"),
+            panels_path: directory.join("panels.toml"),
+            runtime: RuntimeStatusStore::open(&directory.join("runtime.sqlite3"))
+                .await
+                .expect("a runtime store"),
+            write_lock: Mutex::new(()),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::fs;
 

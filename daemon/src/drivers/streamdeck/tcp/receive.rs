@@ -1,5 +1,5 @@
 use std::{
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -28,6 +28,8 @@ use super::{
 
 /// The device sends an unsolicited keepalive roughly every 4 seconds.
 const INBOUND_GAP_WARNING: Duration = Duration::from_secs(6);
+const SESSION_RETIRED: &str =
+    "the session was disabled, replaced or removed before the deck was acknowledged";
 /// Counters for one TCP session, so a disconnect can be explained from a single log line instead of
 /// needing trace logging to already have been on when it happened.
 pub(super) struct ConnectionStats {
@@ -78,6 +80,7 @@ pub(super) async fn read_loop<R: AsyncRead + Unpin>(
         match read_transport_packet(
             io.state,
             &io.surface.surface_id,
+            io.is_active,
             &mut reader,
             Some(io.transport),
             stats,
@@ -106,14 +109,23 @@ pub(super) async fn read_loop<R: AsyncRead + Unpin>(
 pub(super) async fn wait_for_handshake(
     state: &AppState,
     surface_id: &SurfaceId,
+    is_active: &AtomicBool,
     stream: &mut TcpStream,
     stats: &mut ConnectionStats,
     reply_sender: &mpsc::Sender<OutboundReport>,
     replies: &mut mpsc::Receiver<OutboundReport>,
 ) -> Result<TransportMode, String> {
     loop {
-        let negotiated =
-            read_transport_packet(state, surface_id, stream, None, stats, reply_sender).await?;
+        let negotiated = read_transport_packet(
+            state,
+            surface_id,
+            is_active,
+            stream,
+            None,
+            stats,
+            reply_sender,
+        )
+        .await?;
         while let Ok(reply) = replies.try_recv() {
             write_all_timed(stream, &reply.bytes, reply.what).await?;
         }
@@ -126,6 +138,7 @@ pub(super) async fn wait_for_handshake(
 async fn read_transport_packet<R: AsyncRead + Unpin>(
     state: &AppState,
     surface_id: &SurfaceId,
+    is_active: &AtomicBool,
     stream: &mut R,
     negotiated: Option<TransportMode>,
     stats: &mut ConnectionStats,
@@ -142,7 +155,9 @@ async fn read_transport_packet<R: AsyncRead + Unpin>(
         let header = CoraHeader::read(stream).await?;
         note_cora_header(&header, stats);
         let payload = header.read_payload(stream).await?;
-        handle_cora_packet(state, surface_id, &header, &payload, stats, replies)
+        handle_cora_packet(
+            state, surface_id, is_active, &header, &payload, stats, replies,
+        )
     } else {
         // Once a session speaks Cora every packet carries the magic. A packet that does not means
         // we are reading from the middle of one - the stream is out of frame.
@@ -155,13 +170,14 @@ async fn read_transport_packet<R: AsyncRead + Unpin>(
             );
         }
         let packet = read_legacy_packet(stream, first_bytes).await?;
-        handle_legacy_packet(state, surface_id, &packet, stats, replies)
+        handle_legacy_packet(state, surface_id, is_active, &packet, stats, replies)
     }
 }
 
-fn handle_legacy_packet(
+pub(super) fn handle_legacy_packet(
     state: &AppState,
     surface_id: &SurfaceId,
+    is_active: &AtomicBool,
     packet: &[u8; LEGACY_PACKET_SIZE],
     stats: &mut ConnectionStats,
     replies: &mpsc::Sender<OutboundReport>,
@@ -215,6 +231,12 @@ fn handle_legacy_packet(
         inbound_packets = stats.inbound_packets,
         "acknowledging Stream Deck keepalive"
     );
+    if !state
+        .surfaces
+        .update_session_status(surface_id, is_active, SurfaceStatus::Connected, None)
+    {
+        return Err(SESSION_RETIRED.to_string());
+    }
     queue_reply(
         replies,
         OutboundReport {
@@ -222,9 +244,6 @@ fn handle_legacy_packet(
             bytes: acknowledgement,
         },
     );
-    state
-        .surfaces
-        .update_status(surface_id, SurfaceStatus::Connected, None);
 
     Ok(Some(TransportMode::Legacy))
 }
@@ -261,6 +280,7 @@ fn note_cora_header(header: &CoraHeader, stats: &mut ConnectionStats) {
 fn handle_cora_packet(
     state: &AppState,
     surface_id: &SurfaceId,
+    is_active: &AtomicBool,
     header: &CoraHeader,
     payload: &[u8],
     stats: &mut ConnectionStats,
@@ -303,6 +323,12 @@ fn handle_cora_packet(
     acknowledgement[0] = 3;
     acknowledgement[1] = 26;
     acknowledgement[2] = payload[5];
+    if !state
+        .surfaces
+        .update_session_status(surface_id, is_active, SurfaceStatus::Connected, None)
+    {
+        return Err(SESSION_RETIRED.to_string());
+    }
     queue_reply(
         replies,
         OutboundReport {
@@ -310,9 +336,6 @@ fn handle_cora_packet(
             bytes: frame_cora_message(CORA_ACK_NAK, hid_operation, message_id, &acknowledgement),
         },
     );
-    state
-        .surfaces
-        .update_status(surface_id, SurfaceStatus::Connected, None);
 
     Ok(Some(TransportMode::Cora))
 }
