@@ -246,7 +246,7 @@ const InstanceDetail: Component<{ integrationId: string; }> = (properties) => {
   return (
     <Show when={instance()} fallback={<div class="page"><p class="surface empty">This plugin was not found.</p></div>}>
       {found => (
-        <div class="page">
+        <div class="page @container">
           <PageHeader
             mark={<FiPackage class="size-5" />}
             title={<span class="truncate">{instanceTitle(found(), store.plugins().types)}</span>}
@@ -282,7 +282,7 @@ const InstanceDetail: Component<{ integrationId: string; }> = (properties) => {
             {reason => <p class="alert" role="alert">{reason()}</p>}
           </Show>
 
-          <div class="grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-4">
+          <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-x-4 gap-y-8 @3xl:grid-cols-[minmax(0,1fr)_20rem]">
             <section>
               <div class="section-head">
                 <h2 class="label-sm">Configuration</h2>
