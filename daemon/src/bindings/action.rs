@@ -147,7 +147,7 @@ mod tests {
                         value: serde_json::json!(50),
                     },
                     Action::ChangePanel {
-                        panel_id: PanelId("studio-panel-1".to_string()),
+                        panel_id: PanelId("panel-1".to_string()),
                     },
                     Action::SetSurfaceDisplay {
                         surface_ids: vec![SurfaceId("studio-2".to_string())],

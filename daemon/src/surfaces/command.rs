@@ -12,6 +12,16 @@ pub struct KeyRendering {
 }
 
 impl KeyRendering {
+    pub fn black(key_index: u8, is_dimmed: bool) -> Self {
+        Self {
+            key_index,
+            layers: vec![ResolvedLayer::Fill {
+                color: RgbaColor::opaque(0, 0, 0),
+            }],
+            is_dimmed,
+        }
+    }
+
     /// The one colour a palette-only surface can show. The bottom-most fill is the key's own
     /// background; anything above it is detail those surfaces cannot express.
     pub fn palette_color(&self) -> Option<RgbaColor> {

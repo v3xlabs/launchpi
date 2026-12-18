@@ -162,6 +162,7 @@ pub(super) fn register_network_dock_child(
         brightness: parent.brightness,
         is_display_off: false,
         active_panel_id,
+        requested_panel_id: None,
         open_subpanels: Vec::new(),
         parent_surface_id: Some(parent_surface_id.clone()),
     };

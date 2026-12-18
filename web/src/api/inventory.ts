@@ -122,6 +122,7 @@ export type Device = {
   capabilities: Capabilities;
   dials: DialPlacement[];
   active_panel_id: string | null;
+  requested_panel_id: string | null;
   brightness: number;
   is_display_off: boolean;
   open_subpanels: Array<{ panel_id: string; column: number; row: number; }>;
@@ -287,6 +288,7 @@ const isDevice = (value: unknown): value is Device =>
   && isCapabilities(value.capabilities)
   && (value.dials === undefined || (Array.isArray(value.dials) && value.dials.every(isDialPlacement)))
   && isOptionalString(value.active_panel_id)
+  && isOptionalString(value.requested_panel_id)
   && isNumber(value.brightness)
   && typeof value.is_display_off === "boolean"
   && (value.open_subpanels === undefined || Array.isArray(value.open_subpanels))

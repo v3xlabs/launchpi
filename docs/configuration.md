@@ -34,6 +34,9 @@ known connection status per surface, and the asset cache is content-addressed.
 Deleting either costs nothing but a reconnect and a re-fetch. Configuration is
 the only directory worth backing up or checking in.
 
+`ids/` in the state directory holds the last number each kind of id has handed out, so a deleted panel's id is not handed out again.
+Deleting it only lets the daemon count again from the ids that exist.
+
 Writes are atomic: the daemon writes `<name>.toml.tmp` and renames.
 
 ## Fonts
@@ -83,7 +86,7 @@ host = "10.0.0.195"
 port = 5343
 serial_number = "A9IJA541301ZUS"
 model = "Stream Deck Studio"
-active_panel_id = "studio-panel-1"
+active_panel_id = "panel-1"
 brightness = 65
 is_enabled = true
 
@@ -109,7 +112,7 @@ supports_haptics = false
 | `model` | string | Matched against known model names to pick layout and quirks, such as the Stream Deck XL image flip. |
 | `layout` | enum | `[devices.layout.Grid]` with `columns` and `rows`, or `layout = "Freeform"` for keyless surfaces such as the Network Dock. |
 | `capabilities` | table | Gates which panels may be assigned. |
-| `active_panel_id` | string, optional | Must name a panel whose layout and capabilities are compatible. |
+| `active_panel_id` | string, optional | Must name a panel whose layout and capabilities are compatible, otherwise the device stays unassigned. Without it, the first compatible panel in `panels.toml` is assigned at start. Under a read-only declarative configuration a panel picked in the web UI is not written back, so it lasts until the daemon restarts. |
 | `brightness` | integer | Preferred awake backlight brightness from `0` through `100`. Defaults to `100`. Manual display-off state is runtime-only. |
 | `is_enabled` | boolean | A disabled device is not connected to. |
 
@@ -137,13 +140,13 @@ selects a panel.
 version = 2
 
 [[panels]]
-panel_id = "studio-panel-2"
-name = "Auto 8x4"
+panel_id = "panel-1"
+name = "Home"
 dial_ring_levels = [24, 67]
 
 [panels.layout]
-columns = 8
-rows = 4
+columns = 16
+rows = 2
 
 [panels.capabilities]
 supports_color = true
@@ -153,7 +156,7 @@ supports_brightness = true
 supports_haptics = false
 
 [[panels.controls]]
-control_id = "auto-0-0"
+control_id = "play"
 name = "Play"
 
 [panels.controls.position]
@@ -226,8 +229,11 @@ duration_ms = 200
 
 [[panels.controls.action_bindings.actions]]
 type = "change_panel"
-panel_id = "studio-panel-1"
+panel_id = "panel-2"
 ```
+
+`panel_id` names another panel in `panels.toml`.
+The id is an opaque string, so a panel written by an older version keeps working under its old id, such as `studio-panel-1`.
 
 `gesture` is one of `press`, `release`, `hold`, `rotate_clockwise`,
 `rotate_counter_clockwise`, `value_changed`. `hold` carries a duration:

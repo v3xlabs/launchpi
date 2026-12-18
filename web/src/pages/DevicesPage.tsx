@@ -17,6 +17,7 @@ import { hardwareFor } from "../components/device/hardware";
 import { DeviceDisplayControls } from "../components/DeviceDisplayControls";
 import { DeviceImage } from "../components/DeviceImage";
 import { CopyConfigItems, MenuItem, MenuSeparator, OverflowMenu } from "../components/Menu";
+import { NoPanelNotice } from "../components/NoPanelNotice";
 import { PageHeader } from "../components/PageHeader";
 import { StatusLabel } from "../components/StatusDot";
 import { useInventory } from "../context/InventoryContext";
@@ -139,7 +140,7 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
                 )}
               </Show>
             </div>
-            <Show when={activePanel()}>
+            <Show when={activePanel()} fallback={<NoPanelNotice requestedPanelId={properties.device.requested_panel_id} />}>
               {panel => (
                 <Show when={hardwareFor(properties.device)}>
                   {hardware => <DeviceStage device={properties.device} panel={panel()} hardware={hardware()} />}

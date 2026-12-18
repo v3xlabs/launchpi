@@ -225,6 +225,7 @@ async fn add_device(
         layout: model.layout,
         capabilities: stream_deck_capabilities(model),
         active_panel_id: panel_for_layout(&state, model.layout),
+        requested_panel_id: None,
         brightness: 100,
         is_display_off: false,
         open_subpanels: Vec::new(),
@@ -268,6 +269,7 @@ async fn add_discovered_device(
         layout: model.layout,
         capabilities: stream_deck_capabilities(model),
         active_panel_id: panel_for_layout(&state, model.layout),
+        requested_panel_id: None,
         brightness: 100,
         is_display_off: false,
         open_subpanels: Vec::new(),
@@ -394,7 +396,10 @@ async fn create_panel(
     Json(request): Json<PanelRequest>,
 ) -> Result<Json<Panel>, ApiError> {
     let panel = Panel {
-        panel_id: state.surfaces.create_panel_id(),
+        panel_id: state
+            .surfaces
+            .create_panel_id()
+            .map_err(|error| ApiError::internal(anyhow::anyhow!(error)))?,
         name: non_empty(request.name, "name")?,
         layout: request.layout,
         font_family: request.font_family,
@@ -433,8 +438,6 @@ async fn update_panel(
     let _ = state.persist_configuration();
     Ok(Json(panel))
 }
-/// Devices running the panel fall back to another compatible panel, or to nothing at all when none
-/// remains.
 async fn delete_panel(
     State(state): State<AppState>,
     Path(panel_id): Path<String>,

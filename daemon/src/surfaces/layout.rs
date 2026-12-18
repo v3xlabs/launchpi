@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::identifiers::SurfaceId;
+use crate::{identifiers::SurfaceId, surfaces::command::KeyRendering};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Surface {
@@ -34,6 +34,13 @@ impl SurfaceLayout {
             Self::Grid { columns, rows } => u32::from(columns) * u32::from(rows),
             Self::Freeform => 0,
         }
+    }
+
+    pub fn black_keys(self) -> Vec<KeyRendering> {
+        (0..self.key_count())
+            .filter_map(|index| u8::try_from(index).ok())
+            .map(|key_index| KeyRendering::black(key_index, false))
+            .collect()
     }
 }
 

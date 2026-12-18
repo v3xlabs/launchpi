@@ -71,6 +71,27 @@ pub fn state_directory() -> Result<PathBuf> {
     Ok(PathBuf::from(home).join(".local/state/launchpi"))
 }
 
+pub fn create_directory(path: &Path) -> std::io::Result<()> {
+    let path = std::path::absolute(path)?;
+    let mut missing = Vec::new();
+    let mut ancestor = Some(path.as_path());
+    while let Some(directory) = ancestor.filter(|directory| !directory.exists()) {
+        missing.push(directory);
+        ancestor = directory.parent();
+    }
+    for directory in missing.into_iter().rev() {
+        match fs::create_dir(directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+        if let Some(parent) = directory.parent() {
+            fs::File::open(parent)?.sync_all()?;
+        }
+    }
+    Ok(())
+}
+
 pub fn write_toml<T: Serialize>(path: &Path, document: &T) -> Result<()> {
     if is_read_only() {
         return Ok(());
@@ -79,4 +100,19 @@ pub fn write_toml<T: Serialize>(path: &Path, document: &T) -> Result<()> {
     fs::write(&temporary_path, toml::to_string_pretty(document)?)?;
     fs::rename(temporary_path, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_relative_directory_two_levels_deep_is_created() {
+        let root = PathBuf::from(format!("launchpi-relative-{}", std::process::id()));
+
+        create_directory(&root.join("state").join("ids")).expect("a relative directory");
+
+        assert!(root.join("state").join("ids").is_dir());
+        fs::remove_dir_all(&root).expect("clean up");
+    }
 }

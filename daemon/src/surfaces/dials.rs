@@ -49,18 +49,17 @@ impl SurfaceRegistry {
         let Some(device) = self.managed(surface_id) else {
             return Vec::new();
         };
-        if device.is_display_off {
+        let panel = device
+            .active_panel_id
+            .as_ref()
+            .and_then(|panel_id| self.panel(&panel_id.0))
+            .filter(|_| !device.is_display_off);
+        let Some(panel) = panel else {
             return self
                 .surface_dials(surface_id)
                 .iter()
                 .map(|dial| (dial.index, RgbaColor::opaque(0, 0, 0), 0))
                 .collect();
-        }
-        let Some(panel_id) = device.active_panel_id else {
-            return Vec::new();
-        };
-        let Some(panel) = self.panel(&panel_id.0) else {
-            return Vec::new();
         };
         let dials = self.surface_dials(surface_id);
         panel
@@ -287,7 +286,7 @@ mod tests {
 
     #[test]
     fn a_surface_whose_model_has_no_dials_ignores_the_panel_dials_and_the_knobs() {
-        let mut device = default_device(&[], Some(PanelId("studio-panel-1".to_string())));
+        let mut device = default_device(&[], Some(PanelId("panel-1".to_string())));
         device.model = "Stream Deck XL".to_string();
         let surface_id = device.surface_id.clone();
         let registry = SurfaceRegistry::from_configuration(vec![device], vec![default_panel()]);

@@ -1,17 +1,19 @@
 use crate::{
     drivers::streamdeck::model::{StreamDeckModel, STREAM_DECK_STUDIO},
-    identifiers::{ControlId, PanelId, SurfaceId},
-    panels::{
-        control::Control,
-        dial::PanelDial,
-        rendered_state::{RenderedState, RgbaColor},
-        {Panel, PanelLayout},
-    },
+    identifiers::{PanelId, SurfaceId},
+    panels::rendered_state::RgbaColor,
     surfaces::{
-        layout::{SurfaceCapabilities, SurfaceLayout, SurfacePosition},
+        layout::{SurfaceCapabilities, SurfaceLayout},
         managed::{Connection, ManagedSurface, SurfaceStatus},
-        panels::is_compatible,
     },
+};
+#[cfg(test)]
+use crate::{
+    identifiers::ControlId,
+    panels::{
+        control::Control, dial::PanelDial, rendered_state::RenderedState, Panel, PanelLayout,
+    },
+    surfaces::layout::SurfacePosition,
 };
 
 pub fn stream_deck_capabilities(model: &StreamDeckModel) -> SurfaceCapabilities {
@@ -48,6 +50,7 @@ pub(super) fn default_device(
         capabilities: studio_capabilities(),
         brightness: 100,
         is_display_off: false,
+        requested_panel_id: active_panel_id.clone(),
         active_panel_id,
         open_subpanels: Vec::new(),
         is_enabled: true,
@@ -57,9 +60,10 @@ pub(super) fn default_device(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn default_panel() -> Panel {
     Panel {
-        panel_id: PanelId("studio-panel-1".to_string()),
+        panel_id: PanelId("panel-1".to_string()),
         name: "Hello".to_string(),
         layout: PanelLayout {
             columns: 16,
@@ -95,46 +99,6 @@ pub(crate) fn default_panel() -> Panel {
     }
 }
 
-pub(super) fn repair_panel_assignments(devices: &mut [ManagedSurface], panels: &mut Vec<Panel>) {
-    let needs_studio_panel = devices.iter().any(|device| {
-        device.active_panel_id.as_ref().is_none_or(|panel_id| {
-            panels
-                .iter()
-                .find(|panel| panel.panel_id == *panel_id)
-                .is_none_or(|panel| !is_compatible(device, panel))
-        }) && matches!(
-            device.layout,
-            SurfaceLayout::Grid {
-                columns: 16,
-                rows: 2
-            }
-        )
-    });
-    if needs_studio_panel
-        && !panels
-            .iter()
-            .any(|panel| panel.layout.columns == 16 && panel.layout.rows == 2)
-    {
-        panels.push(default_panel());
-    }
-
-    for device in devices {
-        let assignment_is_valid = device.active_panel_id.as_ref().and_then(|panel_id| {
-            panels
-                .iter()
-                .find(|panel| panel.panel_id == *panel_id)
-                .filter(|panel| is_compatible(device, panel))
-        });
-        if assignment_is_valid.is_some() {
-            continue;
-        }
-        device.active_panel_id = panels
-            .iter()
-            .find(|panel| is_compatible(device, panel))
-            .map(|panel| panel.panel_id.clone());
-    }
-}
-
 pub(super) fn white() -> RgbaColor {
     color(u8::MAX, u8::MAX, u8::MAX)
 }
@@ -145,32 +109,5 @@ pub(super) fn color(red: u8, green: u8, blue: u8) -> RgbaColor {
         green,
         blue,
         alpha: u8::MAX,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::surfaces::registry::SurfaceRegistry;
-
-    #[test]
-    fn repairs_a_missing_studio_panel_and_keeps_dial_settings_available() {
-        let mut incompatible = default_panel();
-        incompatible.panel_id = PanelId("studio-panel-2".to_string());
-        incompatible.layout = PanelLayout {
-            columns: 8,
-            rows: 4,
-        };
-        let device = default_device(&[], Some(incompatible.panel_id.clone()));
-        let registry = SurfaceRegistry::from_configuration(vec![device], vec![incompatible]);
-        let device = registry
-            .managed(&SurfaceId("stream-deck-studio-1".to_string()))
-            .expect("configured device should exist");
-
-        assert_eq!(
-            device.active_panel_id.as_ref().map(|id| id.0.as_str()),
-            Some("studio-panel-1")
-        );
-        assert_eq!(registry.active_dial_rings(&device.surface_id).len(), 2);
     }
 }

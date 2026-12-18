@@ -40,7 +40,7 @@ name = "Studio"
 host = "10.0.0.195"
 port = 5343
 model = "Stream Deck Studio"
-active_panel_id = "studio-panel-1"
+active_panel_id = "panel-1"
 brightness = 65
 is_enabled = true
 ```
@@ -90,7 +90,7 @@ matching layout and the required capabilities can run it.
 version = 5
 
 [[panels]]
-panel_id = "studio-panel-1"
+panel_id = "panel-1"
 name = "Hello"
 
 [panels.layout]

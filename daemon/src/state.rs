@@ -12,7 +12,6 @@ use crate::{
     identifiers::SurfaceId,
     plugins::engine::PluginEngine,
     surfaces::{
-        defaults::default_panel,
         managed::{ManagedSurface, SurfaceStatus},
         registry::SurfaceRegistry,
     },
@@ -31,12 +30,13 @@ pub struct AppState {
 
 impl AppState {
     pub async fn load() -> anyhow::Result<Self> {
-        let (persistence, devices, mut panels) = Persistence::open().await?;
+        let (persistence, devices, panels) = Persistence::open().await?;
         let persistence = Arc::new(persistence);
-        if panels.is_empty() {
-            panels.push(default_panel());
-        }
         let surfaces = Arc::new(SurfaceRegistry::from_configuration(devices, panels));
+        surfaces
+            .panel_id_mint()
+            .keep_in(crate::config::state_directory()?.join("ids").join("panel"))
+            .map_err(anyhow::Error::msg)?;
         let config_directory = crate::config::config_directory()?;
         let directory = PluginDirectory::open(&config_directory)?;
         // The engine repaints when bytes land, so the store needs a way to say so.

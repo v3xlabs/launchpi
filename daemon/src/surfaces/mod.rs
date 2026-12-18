@@ -5,6 +5,7 @@ pub mod dials;
 pub mod display;
 pub mod gesture;
 pub mod holds;
+pub mod ids;
 pub mod input;
 pub mod inventory;
 pub mod keys;

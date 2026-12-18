@@ -1,13 +1,11 @@
 use crate::{
     identifiers::SurfaceId,
-    panels::{
-        control::Control,
-        rendered_state::{ResolvedLayer, RgbaColor},
-    },
+    panels::{control::Control, rendered_state::RgbaColor},
     rendering::context::RenderContext,
     surfaces::{
         command::{KeyRendering, SurfaceCommand},
         keys::key_index_for,
+        layout::SurfaceLayout,
         registry::SurfaceRegistry,
     },
 };
@@ -21,33 +19,24 @@ impl SurfaceRegistry {
         let Some(device) = self.managed(surface_id) else {
             return Vec::new();
         };
-        let Some(panel_id) = device.active_panel_id else {
-            return Vec::new();
-        };
-        let Some(panel) = self.panel(&panel_id.0) else {
-            return Vec::new();
+        let Some(panel) = device
+            .active_panel_id
+            .as_ref()
+            .and_then(|panel_id| self.panel(&panel_id.0))
+        else {
+            return device.layout.black_keys();
         };
         if self.has_open_subpanel(surface_id) {
-            let crate::surfaces::layout::SurfaceLayout::Grid { columns, rows } = device.layout
-            else {
-                return Vec::new();
-            };
-            return (0..u32::from(columns) * u32::from(rows))
+            return (0..device.layout.key_count())
                 .filter_map(|index| {
                     let key_index = u8::try_from(index).ok()?;
                     self.rendering_for_key(surface_id, key_index, false)
-                        .or(Some(KeyRendering {
-                            key_index,
-                            layers: vec![ResolvedLayer::Fill {
-                                color: RgbaColor::opaque(0, 0, 0),
-                            }],
-                            is_dimmed: true,
-                        }))
+                        .or(Some(KeyRendering::black(key_index, true)))
                 })
                 .collect();
         }
         let context = self.render_context();
-        let crate::surfaces::layout::SurfaceLayout::Grid { columns, rows } = device.layout else {
+        let SurfaceLayout::Grid { columns, .. } = device.layout else {
             return panel
                 .controls
                 .iter()
@@ -64,7 +53,7 @@ impl SurfaceRegistry {
                 .collect();
         };
 
-        (0..u32::from(columns) * u32::from(rows))
+        (0..device.layout.key_count())
             .filter_map(|index| {
                 let key_index = u8::try_from(index).ok()?;
                 let column = u16::from(key_index) % columns;
@@ -85,13 +74,7 @@ impl SurfaceRegistry {
                             &context,
                         )
                     })
-                    .unwrap_or(KeyRendering {
-                        key_index,
-                        layers: vec![ResolvedLayer::Fill {
-                            color: RgbaColor::opaque(0, 0, 0),
-                        }],
-                        is_dimmed: false,
-                    });
+                    .unwrap_or_else(|| KeyRendering::black(key_index, false));
 
                 Some(rendering)
             })
@@ -223,7 +206,7 @@ fn rendering_for_control(
 mod tests {
     use super::*;
     use crate::{
-        panels::rendered_state::{ColorBinding, Layer, RenderedState},
+        panels::rendered_state::{ColorBinding, Layer, RenderedState, ResolvedLayer},
         surfaces::defaults::default_panel,
         variables::{VariableRef, VariableValue},
     };

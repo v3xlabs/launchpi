@@ -1,4 +1,4 @@
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::{path::PathBuf, sync::Mutex};
 
 use anyhow::Result;
 
@@ -19,8 +19,8 @@ impl Persistence {
     pub async fn open() -> Result<(Self, Vec<ManagedSurface>, Vec<Panel>)> {
         let config_directory = config_directory()?;
         let state_directory = state_directory()?;
-        fs::create_dir_all(&config_directory)?;
-        fs::create_dir_all(&state_directory)?;
+        crate::config::create_directory(&config_directory)?;
+        crate::config::create_directory(&state_directory)?;
 
         let devices_path = config_directory.join("devices.toml");
         let panels_path = config_directory.join("panels.toml");

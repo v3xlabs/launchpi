@@ -90,6 +90,7 @@ impl TryFrom<ConfiguredDevice> for ManagedSurface {
                 .capabilities
                 .unwrap_or_else(|| stream_deck_capabilities(model.unwrap_or(&STREAM_DECK))),
             model: device.model,
+            requested_panel_id: device.active_panel_id.clone(),
             active_panel_id: device.active_panel_id,
             brightness: device.brightness,
             is_display_off: false,
@@ -140,7 +141,7 @@ impl From<ManagedSurface> for PersistedDevice {
             model: device.model,
             layout: device.layout,
             capabilities: device.capabilities,
-            active_panel_id: device.active_panel_id,
+            active_panel_id: device.requested_panel_id,
             brightness: device.brightness,
             is_enabled: device.is_enabled,
         }
@@ -243,6 +244,42 @@ fn document(devices: Vec<ManagedSurface>) -> PersistedDevicesDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_keeps_a_reference_that_fails_and_leaves_an_omitted_one_omitted() {
+        use crate::surfaces::{defaults::default_panel, registry::SurfaceRegistry};
+        let devices = parse(
+            r#"
+version = 2
+
+[[devices]]
+surface_id = "failing"
+name = "Failing"
+host = "10.0.0.1"
+port = 5343
+model = "Stream Deck Studio"
+active_panel_id = "missing"
+brightness = 70
+is_enabled = true
+
+[[devices]]
+surface_id = "omitted"
+name = "Omitted"
+host = "10.0.0.2"
+port = 5343
+model = "Stream Deck Studio"
+brightness = 70
+is_enabled = true
+"#,
+        )
+        .expect("a version 2 document loads");
+        let registry = SurfaceRegistry::from_configuration(devices, vec![default_panel()]);
+
+        let saved = render(registry.managed_surfaces()).expect("devices should serialise");
+
+        assert!(saved.contains("active_panel_id = \"missing\""), "{saved}");
+        assert!(!saved.contains("panel-1"), "{saved}");
+    }
 
     const NETWORK_VERSION_TWO: &str = r#"
 version = 2

@@ -14,7 +14,8 @@ use crate::{
     surfaces::holds::Holds,
     surfaces::{
         connection::ActiveConnection,
-        defaults::{default_device, repair_panel_assignments},
+        defaults::default_device,
+        ids::IdMint,
         keys::SurfaceKeyEvent,
         logs::SurfaceLogEntry,
         managed::{DiscoveredNetworkSurface, ManagedSurface},
@@ -52,13 +53,12 @@ pub struct SurfaceRegistry {
     input_receiver: Mutex<Option<mpsc::Receiver<InputEvent>>>,
     events: broadcast::Sender<ServerEvent>,
     pub(super) next_surface_number: AtomicU64,
-    pub(super) next_panel_number: AtomicU64,
+    pub(super) panel_ids: IdMint,
     pub(super) next_log_sequence: AtomicU64,
 }
 
 impl SurfaceRegistry {
-    pub fn from_configuration(mut devices: Vec<ManagedSurface>, mut panels: Vec<Panel>) -> Self {
-        let default_panel_id = panels.first().map(|panel| panel.panel_id.clone());
+    pub fn from_configuration(mut devices: Vec<ManagedSurface>, panels: Vec<Panel>) -> Self {
         let mut seen_identities = HashSet::new();
         devices.retain(|device| {
             device
@@ -66,9 +66,18 @@ impl SurfaceRegistry {
                 .is_none_or(|identity| seen_identities.insert(identity))
         });
         if !devices.iter().any(|device| device.is_enabled) {
-            devices.push(default_device(&devices, default_panel_id));
+            devices.push(default_device(&devices, None));
         }
-        repair_panel_assignments(&mut devices, &mut panels);
+        for device in &mut devices {
+            device.active_panel_id = device.effective_panel(&panels);
+            if let (None, Some(requested)) = (&device.active_panel_id, &device.requested_panel_id) {
+                warn!(
+                    surface_id = %device.surface_id.0,
+                    requested = %requested.0,
+                    "the saved panel is missing or does not fit, the device stays unassigned"
+                );
+            }
+        }
         let next_surface_number = devices
             .iter()
             .filter_map(|device| {
@@ -81,11 +90,10 @@ impl SurfaceRegistry {
             })
             .max()
             .unwrap_or(0);
-        let next_panel_number = panels
-            .iter()
-            .filter_map(|panel| panel.panel_id.0.strip_prefix("studio-panel-")?.parse().ok())
-            .max()
-            .unwrap_or(0);
+        let panel_ids = IdMint::seeded(
+            "panel-",
+            panels.iter().map(|panel| panel.panel_id.0.as_str()),
+        );
         let (input, input_receiver) = mpsc::channel(INPUT_QUEUE_SIZE);
         Self {
             discovered: RwLock::default(),
@@ -119,7 +127,7 @@ impl SurfaceRegistry {
             input_receiver: Mutex::new(Some(input_receiver)),
             events: broadcast::channel(256).0,
             next_surface_number: AtomicU64::new(next_surface_number),
-            next_panel_number: AtomicU64::new(next_panel_number),
+            panel_ids,
             next_log_sequence: AtomicU64::new(0),
         }
     }
@@ -171,7 +179,7 @@ mod tests {
 
         assert_eq!(
             device.active_panel_id.as_ref().map(|id| id.0.as_str()),
-            Some("studio-panel-1")
+            Some("panel-1")
         );
         assert_eq!(
             registry.active_key_renderings(&device.surface_id)[0]
