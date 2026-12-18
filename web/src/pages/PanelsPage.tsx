@@ -212,7 +212,7 @@ const PanelsOverview: Component = () => {
         when={store.inventory().panels.length > 0}
         fallback={(
           <div class="surface">
-            <p class="empty">No panels yet.</p>
+            <p class="empty">No panels</p>
           </div>
         )}
       >

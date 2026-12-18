@@ -106,7 +106,7 @@ const PluginsOverview: Component = () => {
 
       <Show
         when={store.plugins().instances.length > 0}
-        fallback={<p class="surface empty">No plugins yet.</p>}
+        fallback={<p class="surface empty">No plugins</p>}
       >
         <div class="surface rows overflow-hidden">
           <For each={store.plugins().instances}>
@@ -347,7 +347,7 @@ const InstanceDetail: Component<{ integrationId: string; }> = (properties) => {
                 </div>
                 <Show
                   when={liveVariables().length > 0}
-                  fallback={<p class="surface empty">None yet.</p>}
+                  fallback={<p class="surface empty">None</p>}
                 >
                   <div class="surface rows">
                     <For each={liveVariables()}>

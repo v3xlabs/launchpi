@@ -394,7 +394,6 @@ export const BindingsEditor: Component<{ control: Control; onMutate: Mutate; }> 
         fallback={(
           <section class="grid gap-2">
             <p class="py-1 font-medium text-soft">On press</p>
-            <p class="text-muted">Nothing happens yet.</p>
             <ActionPickerDialog
               triggerClass="secondary-button justify-self-start"
               onChoose={action =>
