@@ -126,7 +126,7 @@ export const InventoryProvider: ParentComponent = (properties) => {
   });
 
   const inventory: Accessor<Inventory> = () => snapshot;
-  const isLoading: Accessor<boolean> = () => resource.loading && resource() === undefined;
+  const isLoading: Accessor<boolean> = () => resource.state === "pending";
   const pressedKeysFor = (surfaceId: string): number[] => pressedBySurface[surfaceId] ?? [];
   const pressedKeysForPanel = (panelId: string): Set<number> => {
     const pressed = new Set<number>();

@@ -300,6 +300,10 @@
   .menu-item { @apply flex w-full items-center gap-2 rounded-control px-3 py-1.5 text-left text-sm text-slate-700 outline-none data-[highlighted]:bg-raised data-[disabled]:opacity-50 dark:text-slate-200; }
   .menu-item[data-danger] { @apply text-red-700 dark:text-red-400; }
   .menu-separator { @apply my-1 border-t border-hairline; }
+  .panel-picker { @apply grid max-h-(--kb-popper-content-available-height) gap-1 overflow-y-auto; }
+  .panel-option { @apply grid gap-2 rounded-control p-2 text-sm text-slate-700 outline-none data-[highlighted]:bg-raised data-[disabled]:opacity-50 dark:text-slate-200; }
+  .panel-option[data-checked] { @apply font-medium text-slate-900 dark:text-slate-50; }
+  .panel-option-preview { @apply flex justify-center px-2 py-3; }
   .tooltip { @apply z-50 max-w-xs rounded-control bg-slate-900 px-2 py-1 text-xs text-white shadow-xl dark:bg-slate-100 dark:text-slate-900; }
 
   /* Dialogs */

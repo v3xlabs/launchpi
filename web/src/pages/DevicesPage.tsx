@@ -8,7 +8,6 @@ import {
   deviceGridLayout,
   DiscoveredDevice,
   displayName,
-  isPanelCompatible,
   LogEntry,
   Panel,
 } from "../api/inventory";
@@ -21,6 +20,7 @@ import { DeviceImage } from "../components/DeviceImage";
 import { CheckboxMenuItem, CopyConfigItems, MenuItem, MenuSeparator, OverflowMenu } from "../components/Menu";
 import { NoPanelNotice } from "../components/NoPanelNotice";
 import { PageHeader } from "../components/PageHeader";
+import { PanelPicker } from "../components/PanelPicker";
 import { StatusLabel } from "../components/StatusDot";
 import { useInventory } from "../context/InventoryContext";
 import { AddDeviceDialog } from "../dialogs/AddDeviceDialog";
@@ -52,8 +52,6 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
     store.inventory().devices.filter(entry => entry.parent_surface_id === properties.device.surface_id);
   const parent = () =>
     store.inventory().devices.find(entry => entry.surface_id === properties.device.parent_surface_id) ?? null;
-  const compatiblePanels = () =>
-    store.inventory().panels.filter(panel => isPanelCompatible(properties.device, panel));
   const activePanel = (): Panel | null =>
     store.inventory().panels.find(panel => panel.panel_id === properties.device.active_panel_id) ?? null;
 
@@ -125,47 +123,25 @@ const DeviceDetail: Component<{ device: Device; }> = (properties) => {
           )}
         </Show>
         <div class="surface">
-          <Show when={deviceGridLayout(properties.device.layout)}>
-            <div class="flex items-center gap-3 px-4 py-3">
-              <label class="flex min-w-0 items-center gap-3">
-                <span class="font-medium text-soft">Panel</span>
-                <select
-                  class="field-input w-auto"
-                  value={properties.device.active_panel_id ?? ""}
-                  disabled={store.isSaving()}
-                  onChange={(event) => {
-                    if (event.currentTarget.value)
-                      void store.assignPanel(properties.device.surface_id, event.currentTarget.value);
-                  }}
-                >
-                  <option value="" disabled>
-                    {compatiblePanels().length > 0 ? "Select a panel" : "No compatible panels"}
-                  </option>
-                  <For each={compatiblePanels()}>
+          <Show when={hardware()}>
+            {drawing => (
+              <>
+                <div class="flex items-center gap-3 px-4 py-3">
+                  <PanelPicker device={properties.device} hardware={drawing()} />
+                  <Show when={activePanel()}>
                     {panel => (
-                      <option value={panel.panel_id}>
-                        {`${panel.name}  ${panel.layout.columns} x ${panel.layout.rows}`}
-                      </option>
+                      <Link to="/panels/$panelId" params={{ panelId: panel().panel_id }} class="link-button ml-auto">
+                        Edit panel
+                        <FiChevronRight class="size-3.5" />
+                      </Link>
                     )}
-                  </For>
-                </select>
-              </label>
-              <Show when={activePanel()}>
-                {panel => (
-                  <Link to="/panels/$panelId" params={{ panelId: panel().panel_id }} class="link-button ml-auto">
-                    Edit panel
-                    <FiChevronRight class="size-3.5" />
-                  </Link>
-                )}
-              </Show>
-            </div>
-            <Show when={activePanel()} fallback={<NoPanelNotice requestedPanelId={properties.device.requested_panel_id} />}>
-              {panel => (
-                <Show when={hardware()}>
-                  {drawing => <DeviceStage device={properties.device} panel={panel()} hardware={drawing()} />}
+                  </Show>
+                </div>
+                <Show when={activePanel()} fallback={<NoPanelNotice requestedPanelId={properties.device.requested_panel_id} />}>
+                  {panel => <DeviceStage device={properties.device} panel={panel()} hardware={drawing()} />}
                 </Show>
-              )}
-            </Show>
+              </>
+            )}
           </Show>
 
           <Show when={children().length > 0}>
