@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/solid-router";
-import { FiAlertCircle, FiChevronRight, FiHardDrive, FiPlus } from "solid-icons/fi";
+import { FiAlertCircle, FiChevronRight, FiGrid, FiHardDrive, FiList, FiPlus } from "solid-icons/fi";
 import { Component, createEffect, createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js";
 
 import {
@@ -16,6 +16,7 @@ import { DeviceStage } from "../components/device/DeviceStage";
 import { hardwareFor, hasRackEars } from "../components/device/hardware";
 import { areRackEarsShown, toggleRackEars } from "../components/device/rackEars";
 import { DeviceDisplayControls } from "../components/DeviceDisplayControls";
+import { DeviceGrid } from "../components/DeviceGrid";
 import { DeviceImage } from "../components/DeviceImage";
 import { CheckboxMenuItem, CopyConfigItems, MenuItem, MenuSeparator, OverflowMenu } from "../components/Menu";
 import { NoPanelNotice } from "../components/NoPanelNotice";
@@ -27,6 +28,7 @@ import { AddDeviceDialog } from "../dialogs/AddDeviceDialog";
 import { SupportedDevicesDialog } from "../dialogs/SupportedDevicesDialog";
 import { deviceTree } from "../utils/deviceTree";
 import { countOf } from "../utils/plural";
+import { readStorage, writeStorage } from "../utils/storage";
 
 export const DevicesPage: Component<{ surfaceId?: string; }> = (properties) => {
   const store = useInventory();
@@ -391,12 +393,22 @@ const DiscoveredRow: Component<{ discovered: DiscoveredDevice; }> = (properties)
   );
 };
 
+type DevicesView = "list" | "grid";
+
+const devicesViewKey = "launchpi-devices-view";
+
 const DevicesOverview: Component = () => {
   const store = useInventory();
   const entries = createMemo(() => deviceTree(store.inventory().devices));
   const discovered = () =>
     store.inventory().discovered.filter(entry =>
       store.inventory().devices.every(device => !isSameEndpoint(device, entry)));
+  const [view, setView] = createSignal<DevicesView>(readStorage(devicesViewKey) === "grid" ? "grid" : "list");
+
+  const chooseView = (next: DevicesView) => {
+    setView(next);
+    writeStorage(devicesViewKey, next);
+  };
 
   return (
     <>
@@ -405,33 +417,71 @@ const DevicesOverview: Component = () => {
         title="Devices"
         actions={(
           <>
+            <Show when={entries().length > 0}>
+              <div role="group" aria-label="View" class="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  class="toggle-chip"
+                  aria-label="List"
+                  title="List"
+                  aria-pressed={view() === "list"}
+                  onClick={() => chooseView("list")}
+                >
+                  <FiList class="size-4" />
+                </button>
+                <button
+                  type="button"
+                  class="toggle-chip"
+                  aria-label="Grid"
+                  title="Grid"
+                  aria-pressed={view() === "grid"}
+                  onClick={() => chooseView("grid")}
+                >
+                  <FiGrid class="size-4" />
+                </button>
+              </div>
+            </Show>
             <AddDeviceDialog />
             <SupportedDevicesDialog />
           </>
         )}
       />
       <section>
-        <div class="surface rows overflow-hidden">
-          <Show when={entries().length > 0} fallback={<p class="empty">No devices</p>}>
-            <For each={entries()}>
-              {entry => (
-                <Switch>
-                  <Match when={entry.kind === "device" && entry}>
-                    {deviceEntry => <DeviceRow device={deviceEntry().device} via={deviceEntry().via} />}
-                  </Match>
-                  <Match when={entry.kind === "group" && entry}>
-                    {group => (
-                      <>
-                        <p class="px-4 pt-3 pb-1 label-sm">{displayName(group().link.name)}</p>
-                        <For each={group().children}>{child => <DeviceRow device={child} isChild />}</For>
-                      </>
-                    )}
-                  </Match>
-                </Switch>
-              )}
-            </For>
+        <Show
+          when={entries().length > 0}
+          fallback={(
+            <div class="surface">
+              <p class="empty">No devices</p>
+            </div>
+          )}
+        >
+          <Show
+            when={view() === "grid"}
+            fallback={(
+              <div class="surface rows overflow-hidden">
+                <For each={entries()}>
+                  {entry => (
+                    <Switch>
+                      <Match when={entry.kind === "device" && entry}>
+                        {deviceEntry => <DeviceRow device={deviceEntry().device} via={deviceEntry().via} />}
+                      </Match>
+                      <Match when={entry.kind === "group" && entry}>
+                        {group => (
+                          <>
+                            <p class="px-4 pt-3 pb-1 label-sm">{displayName(group().link.name)}</p>
+                            <For each={group().children}>{child => <DeviceRow device={child} isChild />}</For>
+                          </>
+                        )}
+                      </Match>
+                    </Switch>
+                  )}
+                </For>
+              </div>
+            )}
+          >
+            <DeviceGrid entries={entries()} />
           </Show>
-        </div>
+        </Show>
       </section>
       <Show when={store.inventory().config.discovery}>
         <section>

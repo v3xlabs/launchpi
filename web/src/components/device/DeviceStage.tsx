@@ -1,16 +1,16 @@
-import { Component, createMemo, createResource, createSignal, onCleanup, Show } from "solid-js";
+import { Component, createSignal, onCleanup, Show } from "solid-js";
 
 import { DeviceInput, sendDeviceInput } from "../../api/input";
-import { Device, fetchDevicePresentation, Panel, panelDial } from "../../api/inventory";
+import { Device, Panel, panelDial } from "../../api/inventory";
 import { useInventory } from "../../context/InventoryContext";
 import { toHex } from "../../utils/rendered";
-import { dialLevel } from "../PanelPreview";
 import { DeviceDrawing } from "./DeviceDrawing";
 import { unlitDialColor } from "./DialFace";
 import { DialKnob } from "./DialKnob";
 import { Hardware } from "./hardware";
 import { KeyCap } from "./KeyCap";
 import { KeyFace } from "./KeyFace";
+import { createLivePresentation } from "./livePresentation";
 import { areRackEarsShown } from "./rackEars";
 
 /** Holds are renewed this often while held; the daemon lets go of a hold it has not heard of for 3 s. */
@@ -32,17 +32,12 @@ const LiveStage: Component<DeviceStageProperties> = (properties) => {
   const store = useInventory();
   // Fixed for the stage's life: `DeviceStage` mounts a new one for another device.
   const surfaceId = properties.device.surface_id;
-  const presentationKey = () => `${surfaceId}:${store.presentationVersionFor(surfaceId)}`;
-  const [presentation] = createResource(presentationKey, () => fetchDevicePresentation(surfaceId));
-  const controls = createMemo(
-    () => new Map((presentation.latest?.controls ?? []).map(entry => [entry.key_index, entry])),
-  );
+  const live = createLivePresentation(surfaceId);
   const canPress = () => properties.device.is_enabled && properties.device.status === "connected";
 
   // Keys and pushes this browser holds down. Each one is released before the page lets go of it.
   const [heldKeys, setHeldKeys] = createSignal<ReadonlySet<number>>(new Set());
   const [heldDials, setHeldDials] = createSignal<ReadonlySet<number>>(new Set());
-  const hardwarePressedKeys = createMemo(() => new Set(store.pressedKeysFor(surfaceId)));
 
   // One request at a time and in order, so a release never reaches the daemon before its press.
   let queue: DeviceInput[] = [];
@@ -129,7 +124,7 @@ const LiveStage: Component<DeviceStageProperties> = (properties) => {
     releaseAll();
   });
 
-  const isKeyPressed = (keyIndex: number) => heldKeys().has(keyIndex) || hardwarePressedKeys().has(keyIndex);
+  const isKeyPressed = (keyIndex: number) => heldKeys().has(keyIndex) || live.isKeyDown(keyIndex);
 
   return (
     <DeviceDrawing
@@ -137,7 +132,7 @@ const LiveStage: Component<DeviceStageProperties> = (properties) => {
       label={properties.device.model}
       isShowingEars={areRackEarsShown()}
       renderKey={(slot) => {
-        const entry = () => controls().get(slot().keyIndex);
+        const entry = () => live.controlAt(slot().keyIndex);
         const isPressed = () => isKeyPressed(slot().keyIndex);
         const name = () => entry()?.control.name;
         const place = () => `${slot().row + 1}:${slot().column + 1}`;
@@ -165,13 +160,9 @@ const LiveStage: Component<DeviceStageProperties> = (properties) => {
         const level = () => {
           const current = dial();
 
-          if (current === null) return 0;
-
-          const liveLevels = store.dialLevelsFor(surfaceId);
-
-          return Math.round(dialLevel(current, liveLevels));
+          return current === null ? 0 : live.levelOf(current);
         };
-        const isPushed = () => heldDials().has(slot().index) || store.pressedDialsFor(surfaceId).has(slot().index);
+        const isPushed = () => heldDials().has(slot().index) || live.isDialDown(slot().index);
 
         return (
           <DialKnob

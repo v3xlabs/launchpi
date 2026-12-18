@@ -248,6 +248,12 @@
   .device-cap:is([data-look="pad"], [data-look="face"]) .device-add { @apply text-black/30; }
   .device-key:hover .device-cap:is([data-look="pad"], [data-look="face"]) .device-add { @apply text-black/60; }
   .device-hint { @apply flex flex-wrap items-center justify-between gap-2 border-t border-hairline px-4 py-2 text-sm text-slate-500 dark:text-slate-400; }
+  .device-grid { @apply grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-4; container-type: inline-size; }
+  .device-grid-group { @apply col-span-full grid grid-cols-subgrid gap-y-4; }
+  .device-tile-slot { @apply relative h-66; }
+  .device-tile-slot[data-wide] { @apply col-span-full; height: calc((100cqw - 2rem) * var(--height-per-width) + 5.5rem); }
+  .device-tile { @apply absolute inset-0 grid grid-rows-[minmax(0,1fr)_2.75rem] gap-3 rounded-[inherit] p-4 transition-colors hover:bg-raised/60; }
+  .device-tile-stage { @apply grid min-h-0 place-items-center; container-type: size; }
   @media (prefers-reduced-motion: reduce) {
     .device-cap, .device-knob { transition-duration: 0ms; }
   }

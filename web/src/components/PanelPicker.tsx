@@ -6,17 +6,16 @@ import { Control, Device, isPanelCompatible, Panel, panelDial } from "../api/inv
 import { useInventory } from "../context/InventoryContext";
 import { createNearView, WatchNear } from "../utils/nearView";
 import { toHex } from "../utils/rendered";
-import { DeviceBody, frameOf } from "./device/DeviceBody";
-import { DialFace, unlitDialColor } from "./device/DialFace";
+import { frameOf } from "./device/DeviceBody";
+import { DevicePicture } from "./device/DevicePicture";
+import { unlitDialColor } from "./device/DialFace";
 import { Hardware } from "./device/hardware";
-import { KeyFace } from "./device/KeyFace";
 import { mm } from "./device/mm";
 
 const previewWidth = "min(24rem, 100vw - 4rem)";
 const previewHeight = "8rem";
 
 const PanelOnDevice: Component<{ panel: Panel; hardware: Hardware; watchNear: WatchNear; }> = (properties) => {
-  const store = useInventory();
   const frame = createMemo(() => frameOf(properties.hardware, false));
   const controls = createMemo(() => new Map<string, Control>(
     properties.panel.controls.map(control => [`${control.position.column}:${control.position.row}`, control]),
@@ -31,33 +30,15 @@ const PanelOnDevice: Component<{ panel: Panel; hardware: Hardware; watchNear: Wa
       style={{ "--mm": pxPerMm(), "width": mm(frame().widthMm), "height": mm(frame().heightMm) }}
     >
       <Show when={isNear()}>
-        <DeviceBody
+        <DevicePicture
           hardware={properties.hardware}
           isShowingEars={false}
           pxPerMm={pxPerMm()}
-          renderKey={slot => (
-            <span class="device-key" style={slot().style}>
-              <KeyFace
-                cap={slot().cap}
-                control={controls().get(`${slot().column}:${slot().row}`)}
-                isPressed={false}
-                isDimmed={false}
-                resolveColor={store.resolveColor}
-              />
-            </span>
-          )}
-          renderDial={(slot) => {
-            const dial = () => panelDial(properties.panel, slot().index);
+          keyAt={slot => ({ control: controls().get(`${slot.column}:${slot.row}`), isPressed: false, isDimmed: false })}
+          dialAt={(index) => {
+            const dial = panelDial(properties.panel, index);
 
-            return (
-              <span class="device-dial" style={slot().style}>
-                <DialFace
-                  colorHex={toHex(dial()?.color ?? null, unlitDialColor)}
-                  level={Math.round(dial()?.level ?? 0)}
-                  knobStyle={slot().knobStyle}
-                />
-              </span>
-            );
+            return { colorHex: toHex(dial?.color ?? null, unlitDialColor), level: Math.round(dial?.level ?? 0), isPressed: false };
           }}
         />
       </Show>
